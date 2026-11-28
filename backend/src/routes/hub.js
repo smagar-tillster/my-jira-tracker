@@ -20,7 +20,7 @@ const BUILT_IN = {
     hideCss: '.hero{display:none!important}',
   },
   mytester: {
-    label: 'MyTester',
+    label: 'UI Tester',
     folder: 'uiTester',
     dir: process.env.REPORTS_DIR_MYTESTER || path.join(DATABASES_DIR, 'myTester'),
   },

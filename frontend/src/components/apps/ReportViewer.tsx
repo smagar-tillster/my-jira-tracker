@@ -4,12 +4,14 @@ import { hubApi, HubReportFile } from '../../services/api';
 interface ReportViewerProps {
   source: string;
   title: string;
+  /** Always show the newest report, with no picker. */
+  latestOnly?: boolean;
 }
 
 const formatWhen = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 /** Lists the HTML reports in a backend folder and renders the selected one in a sandboxed iframe. */
-const ReportViewer: React.FC<ReportViewerProps> = ({ source, title }) => {
+const ReportViewer: React.FC<ReportViewerProps> = ({ source, title, latestOnly }) => {
   const [files, setFiles] = useState<HubReportFile[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -23,7 +25,7 @@ const ReportViewer: React.FC<ReportViewerProps> = ({ source, title }) => {
       const list = await hubApi.getFiles(source);
       setFiles(list);
       // Keep the current selection if it still exists, otherwise show the newest report
-      setSelected(prev => (prev && list.some(f => f.path === prev) ? prev : list[0]?.path ?? null));
+      setSelected(prev => (!latestOnly && prev && list.some(f => f.path === prev) ? prev : list[0]?.path ?? null));
       setReloadKey(k => k + 1);
     } catch (err: any) {
       setError(
@@ -34,7 +36,7 @@ const ReportViewer: React.FC<ReportViewerProps> = ({ source, title }) => {
     } finally {
       setLoading(false);
     }
-  }, [source]);
+  }, [source, latestOnly]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -45,7 +47,7 @@ const ReportViewer: React.FC<ReportViewerProps> = ({ source, title }) => {
     <div className="h-full flex flex-col bg-white">
       <div className="flex items-center gap-3 px-4 py-2 border-b border-gray-200 text-sm">
         <span className="font-semibold text-gray-700">{title}</span>
-        {files.length > 1 && (
+        {!latestOnly && files.length > 1 && (
           <select
             value={selected ?? ''}
             onChange={e => setSelected(e.target.value)}
@@ -55,7 +57,7 @@ const ReportViewer: React.FC<ReportViewerProps> = ({ source, title }) => {
         )}
         {current && (
           <span className="text-gray-400 truncate">
-            {files.length === 1 ? `${current.name} · ` : ''}updated {formatWhen(current.modifiedAt)}
+            {latestOnly || files.length === 1 ? `${current.name} · ` : ''}updated {formatWhen(current.modifiedAt)}
           </span>
         )}
         <div className="ml-auto flex gap-2">
