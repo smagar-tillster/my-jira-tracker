@@ -33,7 +33,9 @@ const BUILT_IN = {
 
 const loadSources = () => resolveSources({ reportsRoot: REPORTS_ROOT, builtIn: BUILT_IN });
 
-const REPORT_EXTS = new Set(['.html', '.htm']);
+const HTML_EXTS = new Set(['.html', '.htm']);
+// Reports a job can write: a web page, or a markdown file the tracker renders itself.
+const REPORT_EXTS = new Set([...HTML_EXTS, '.md', '.markdown']);
 // Everything a report page may need to load from its own folder. Anything else is refused.
 const SERVABLE_EXTS = new Set([
   ...REPORT_EXTS,
@@ -148,11 +150,11 @@ router.get('/hub/:source/file/*', async (req, res) => {
 
     const ext = path.extname(fileReal).toLowerCase();
     const headers = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' };
-    if (REPORT_EXTS.has(ext)) {
+    if (HTML_EXTS.has(ext)) {
       // Reports may run their own scripts, but without access to this app's origin or API session.
       headers['Content-Security-Policy'] = 'sandbox allow-scripts allow-popups allow-downloads allow-modals';
     }
-    if (source.hideCss && REPORT_EXTS.has(ext)) {
+    if (source.hideCss && HTML_EXTS.has(ext)) {
       const html = (await fs.readFile(fileReal, 'utf8')).replace(/<\/head>/i, `<style>${source.hideCss}</style></head>`);
       return res.set({ ...headers, 'Content-Type': 'text/html; charset=UTF-8' }).send(html);
     }

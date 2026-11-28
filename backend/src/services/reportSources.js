@@ -5,7 +5,7 @@ import path from 'path';
 // Folders that predate the root keep working: a built-in source reads its folder under the root when that folder has
 // reports in it, and falls back to its old folder otherwise.
 
-const REPORT_EXTS = new Set(['.html', '.htm']);
+const REPORT_EXTS = new Set(['.html', '.htm', '.md', '.markdown']);
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** True when `dir` holds at least one report file (looks up to `depth` folders down, stops at the first hit). */

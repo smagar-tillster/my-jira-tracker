@@ -20,6 +20,9 @@ test('hasReports finds nested html, ignores other files and dotfolders', async (
   assert.equal(await hasReports(d), false);
   put(d, '2026/11/r.html');
   assert.equal(await hasReports(d), true);
+  const m = mk();
+  fs.writeFileSync(path.join(m, 'g.md'), '# hi');
+  assert.equal(await hasReports(m), true);
 });
 
 test('built-in source moves to the reports folder once it has reports, else keeps the legacy folder', async () => {

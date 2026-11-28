@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
 import { hubApi, HubReportFile } from '../../services/api';
 
 interface ReportViewerProps {
@@ -42,6 +43,17 @@ const ReportViewer: React.FC<ReportViewerProps> = ({ source, title, latestOnly }
 
   const current = files.find(f => f.path === selected) || null;
   const url = current ? hubApi.fileUrl(source, current.path) : null;
+  const isMd = !!current && /\.(md|markdown)$/i.test(current.name);
+  const [md, setMd] = useState<string | null>(null);
+  useEffect(() => {
+    setMd(null);
+    if (!url || !isMd) return;
+    let alive = true;
+    fetch(url, { cache: 'no-store' }).then(r => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then(t => { if (alive) setMd(t); })
+      .catch(e => { if (alive) setMd(`Could not load this report (${e.message}).`); });
+    return () => { alive = false; };
+  }, [url, isMd, reloadKey]);
 
   return (
     <div className="h-full flex flex-col bg-white">
@@ -92,11 +104,18 @@ const ReportViewer: React.FC<ReportViewerProps> = ({ source, title, latestOnly }
             <div className="max-w-md text-center text-gray-500">
               <div className="text-4xl mb-3">📄</div>
               <p className="font-medium text-gray-700">No {title} reports yet</p>
-              <p className="text-sm mt-2">Add an .html report to this app's folder, then press Refresh.</p>
+              <p className="text-sm mt-2">Add an .html or .md report to this folder, then press Refresh.</p>
             </div>
           </div>
         )}
-        {url && (
+        {url && isMd && (
+          <div className="absolute inset-0 overflow-auto p-6">
+            <article className="prose prose-sm max-w-4xl mx-auto">
+              <ReactMarkdown components={{ a: ({ node, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" /> }}>{md ?? 'Loading…'}</ReactMarkdown>
+            </article>
+          </div>
+        )}
+        {url && !isMd && (
           <iframe
             key={`${url}-${reloadKey}`}
             src={url}
