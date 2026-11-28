@@ -8,6 +8,7 @@ import TabStrip from './components/shell/TabStrip';
 import NotificationBell, { BellItem } from './components/shell/NotificationBell';
 import MonitoringApp from './components/apps/MonitoringApp';
 import ReportViewer from './components/apps/ReportViewer';
+import JobReportsApp from './components/apps/JobReportsApp';
 import ComingSoon from './components/apps/ComingSoon';
 import { APP_BY_ID } from './apps/registry';
 import { jiraApi, reviewsApi, quickApi } from './services/api';
@@ -265,6 +266,8 @@ function App() {
         return <ReportViewer source="mytester" title={app.name} />;
       case 'defects':
         return <ReportViewer source="defects" title={app.name} />;
+      case 'jobReports':
+        return <JobReportsApp />;
       default:
         return app?.comingSoon ? <ComingSoon icon={app.icon} name={app.name} description={app.description} /> : null;
     }

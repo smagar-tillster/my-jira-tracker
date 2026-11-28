@@ -2,13 +2,17 @@ import express from 'express';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import { resolveSources } from '../services/reportSources.js';
 
 const router = express.Router();
 
 // Report folders surfaced as apps in the launcher. Override any of them with an env var.
 const DATABASES_DIR = path.join(os.homedir(), 'Library', 'CloudStorage', 'OneDrive-TillsterInc', 'databases');
 
-const SOURCES = {
+// Root for reports written by scheduled jobs: one subfolder per report, each shown as its own tab.
+const REPORTS_ROOT = process.env.NGK_REPORTS_DIR || path.join(DATABASES_DIR, 'reports');
+
+const BUILT_IN = {
   'newrelic-conditions': {
     label: 'New Relic Conditions',
     dir: process.env.REPORTS_DIR_NEWRELIC || path.join(DATABASES_DIR, 'MyTracker', 'monitoring'),
@@ -17,13 +21,17 @@ const SOURCES = {
   },
   mytester: {
     label: 'MyTester',
+    folder: 'uiTester',
     dir: process.env.REPORTS_DIR_MYTESTER || path.join(DATABASES_DIR, 'myTester'),
   },
   defects: {
     label: 'Defects',
+    folder: 'defects',
     dir: process.env.REPORTS_DIR_DEFECTS || path.join(DATABASES_DIR, 'defects-report'),
   },
 };
+
+const loadSources = () => resolveSources({ reportsRoot: REPORTS_ROOT, builtIn: BUILT_IN });
 
 const REPORT_EXTS = new Set(['.html', '.htm']);
 // Everything a report page may need to load from its own folder. Anything else is refused.
@@ -37,7 +45,10 @@ const SERVABLE_EXTS = new Set([
 const MAX_DEPTH = 3;
 const MAX_FILES = 500;
 
-const getSource = (id) => (Object.hasOwn(SOURCES, id) ? SOURCES[id] : null);
+const getSource = async (id) => {
+  const all = await loadSources();
+  return Object.hasOwn(all, id) ? all[id] : null;
+};
 
 async function listReports(rootDir) {
   const files = [];
@@ -76,13 +87,14 @@ async function listReports(rootDir) {
  * Report sources available to the launcher, and whether the backend can read each folder.
  */
 router.get('/hub/sources', async (req, res) => {
+  const all = await loadSources();
   const data = await Promise.all(
-    Object.entries(SOURCES).map(async ([id, { label, dir }]) => {
+    Object.entries(all).map(async ([id, { label, dir, dynamic }]) => {
       try {
         const stat = await fs.stat(dir);
-        return { id, label, available: stat.isDirectory() };
+        return { id, label, dynamic, available: stat.isDirectory() };
       } catch {
-        return { id, label, available: false };
+        return { id, label, dynamic, available: false };
       }
     })
   );
@@ -94,7 +106,7 @@ router.get('/hub/sources', async (req, res) => {
  * HTML reports in the source folder, newest first.
  */
 router.get('/hub/:source/files', async (req, res) => {
-  const source = getSource(req.params.source);
+  const source = await getSource(req.params.source);
   if (!source) return res.status(404).json({ success: false, error: 'Unknown report source' });
 
   try {
@@ -120,7 +132,7 @@ router.get('/hub/:source/files', async (req, res) => {
  * so relative URLs resolve under this same prefix.
  */
 router.get('/hub/:source/file/*', async (req, res) => {
-  const source = getSource(req.params.source);
+  const source = await getSource(req.params.source);
   if (!source) return res.status(404).send('Unknown report source');
 
   const relPath = req.params[0] || '';

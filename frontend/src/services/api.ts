@@ -319,7 +319,7 @@ export const deliveryApi = {
 };
 
 // ── Report hub (HTML reports from folders on the backend host) ─────────────
-export interface HubSource { id: string; label: string; available: boolean }
+export interface HubSource { id: string; label: string; available: boolean; /** A folder under the reports root, not one of the built-in report apps. */ dynamic?: boolean }
 export interface HubReportFile { path: string; name: string; size: number; modifiedAt: string }
 
 export const hubApi = {
