@@ -112,6 +112,21 @@ router.get('/hub/config', (req, res) => {
 });
 
 /**
+ * GET /api/hub/latest
+ * The newest report of every source (New Relic excluded, it has its own tab), for the "new report" notifications.
+ */
+router.get('/hub/latest', async (req, res) => {
+  const all = await loadSources();
+  const data = [];
+  for (const [id, { label, dir }] of Object.entries(all)) {
+    if (id === 'newrelic-conditions') continue;
+    const newest = (await listReports(dir))[0];
+    if (newest) data.push({ id, label, file: newest.path, modifiedAt: newest.modifiedAt });
+  }
+  res.json({ success: true, data });
+});
+
+/**
  * GET /api/hub/:source/files
  * HTML reports in the source folder, newest first.
  */

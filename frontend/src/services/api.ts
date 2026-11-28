@@ -322,7 +322,10 @@ export const deliveryApi = {
 export interface HubSource { id: string; label: string; available: boolean; /** A folder under the reports root, not one of the built-in report apps. */ dynamic?: boolean }
 export interface HubReportFile { path: string; name: string; size: number; modifiedAt: string }
 
+export interface HubLatest { id: string; label: string; file: string; modifiedAt: string }
+
 export const hubApi = {
+  getLatest: async (): Promise<HubLatest[]> => (await apiClient.get('/hub/latest')).data.data,
   getConfig: async (): Promise<{ jiraBase: string }> => (await apiClient.get('/hub/config')).data.data,
   getSources: async (): Promise<HubSource[]> => (await apiClient.get('/hub/sources')).data.data,
   getFiles: async (source: string): Promise<HubReportFile[]> => (await apiClient.get(`/hub/${source}/files`)).data.data,

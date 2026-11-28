@@ -7,12 +7,14 @@ interface ReportViewerProps {
   title: string;
   /** Always show the newest report, with no picker. */
   latestOnly?: boolean;
+  /** Called with the report that is on screen (used to clear its notification). */
+  onShown?: (file: HubReportFile) => void;
 }
 
 const formatWhen = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 /** Lists the HTML reports in a backend folder and renders the selected one in a sandboxed iframe. */
-const ReportViewer: React.FC<ReportViewerProps> = ({ source, title, latestOnly }) => {
+const ReportViewer: React.FC<ReportViewerProps> = ({ source, title, latestOnly, onShown }) => {
   const [files, setFiles] = useState<HubReportFile[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -42,6 +44,7 @@ const ReportViewer: React.FC<ReportViewerProps> = ({ source, title, latestOnly }
   useEffect(() => { load(); }, [load]);
 
   const current = files.find(f => f.path === selected) || null;
+  useEffect(() => { if (current && onShown) onShown(current); }, [current, onShown]);
   const url = current ? hubApi.fileUrl(source, current.path) : null;
   const isMd = !!current && /\.(md|markdown)$/i.test(current.name);
   const [md, setMd] = useState<string | null>(null);
