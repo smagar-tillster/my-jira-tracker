@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  quickApi, jiraApi, jiraIcon, QuickReport, QuickStatus, QuickTicket, QuickNewTicket, QuickFeCandidate, QuickGroup,
+  quickApi, jiraApi, jiraIcon, QuickReport, QuickStatus, QuickTicket, QuickNewTicket, QuickFeCandidate, QuickGroup, QuickTeamWork, QuickTeamMember,
 } from '../services/api';
 import { BUCKET_PILL } from '../utils/statusBuckets';
 import { parseLocalDate } from '../utils/dateUtils';
@@ -205,30 +205,70 @@ const FE_GROUPS: GroupSpec<QuickFeCandidate>[] = [
   { id: 'client', label: 'Client', hint: 'One group per client', tenantsOf: c => c.clients, order: mostFirst<QuickFeCandidate>() },
 ];
 
-const FeTeam = ({ team }: { team: QuickReport['feTeam'] }) => (
+const isLarge = (size: QuickTeamWork['size']) => size === 'L' || size === 'XL';
+const LARGE_BADGE = 'px-1 rounded text-[11px] font-bold bg-amber-100 text-amber-800 ring-1 ring-amber-300';
+
+const WorkLink = ({ w }: { w: QuickTeamWork }) => (
+  <a href={w.url} target="_blank" rel="noopener noreferrer" title={`${w.summary}${w.clients.length ? ` (${w.clients.join(', ')})` : ''}`}
+    className={`inline-flex items-center gap-1 text-sm font-medium hover:underline ${isLarge(w.size) ? 'text-amber-800' : 'text-blue-700'}`}>
+    {w.key}{isLarge(w.size) && <span className={LARGE_BADGE}>{w.size}</span>}
+  </a>
+);
+
+/** Who has what: only the aligned (in progress, not blocked) tickets, the outstanding work. Large ones (L, XL) are shown apart and marked. */
+const FeTeam = ({ team }: { team: QuickTeamMember[] }) => (
   <table className="w-full text-sm">
-    <thead><tr className="text-left text-xs text-gray-500"><th className="py-1 pr-3 font-medium">Who</th><th className="py-1 pr-3 font-medium w-20">Aligned</th><th className="py-1 pr-3 font-medium w-20">Blocked</th><th className="py-1 font-medium">Working for</th></tr></thead>
+    <thead><tr className="text-left text-xs text-gray-500"><th className="py-1 pr-3 font-medium w-48">Who</th><th className="py-1 pr-3 font-medium">Outstanding tickets</th></tr></thead>
     <tbody>
-      {team.map(m => (
-        <tr key={m.name} className="border-t border-gray-100 align-top">
-          <td className="py-1.5 pr-3 font-medium text-gray-800 whitespace-nowrap">{m.name}</td>
-          <td className="py-1.5 pr-3"><span className="px-2 py-0.5 rounded bg-orange-100 text-orange-800 text-xs">{m.aligned}</span></td>
-          <td className="py-1.5 pr-3 text-gray-600">{m.blocked || '–'}</td>
-          <td className="py-1.5"><div className="flex flex-wrap gap-1">{m.clients.length ? m.clients.map(c => <span key={c.name} className="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800 ring-1 ring-gray-200">{c.name} {c.n}</span>) : <span className="text-gray-400 text-xs">nothing aligned</span>}</div></td>
-        </tr>
-      ))}
+      {team.map(m => {
+        const large = m.work.filter(w => isLarge(w.size)); const other = m.work.filter(w => !isLarge(w.size));
+        const largeBy = (c: string) => large.filter(w => w.clients.includes(c)).length;
+        return (
+          <tr key={m.name} className="border-t border-gray-100 align-top">
+            <td className="py-2 pr-3 whitespace-nowrap"><span className="font-medium text-gray-800">{m.name}</span> <span className="ml-1 px-2 py-0.5 rounded bg-orange-100 text-orange-800 text-xs font-semibold">{m.aligned}</span></td>
+            <td className="py-2">
+              {m.aligned === 0 ? <span className="text-gray-400 text-xs">nothing aligned</span> : (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap gap-1">{m.clients.map(c => (
+                    <span key={c.name} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800 ring-1 ring-gray-200">{c.name} {c.n}{largeBy(c.name) > 0 && <span className={LARGE_BADGE} title="Large tickets for this client">L{largeBy(c.name)}</span>}</span>
+                  ))}</div>
+                  {large.length > 0 && <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="text-xs font-semibold text-amber-800">Large</span>{large.map(w => <WorkLink key={w.key} w={w} />)}</div>}
+                  {other.length > 0 && <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="text-xs font-semibold text-gray-500">{large.length ? 'Others' : 'Tickets'}</span>{other.map(w => <WorkLink key={w.key} w={w} />)}</div>}
+                </div>
+              )}
+            </td>
+          </tr>
+        );
+      })}
     </tbody>
   </table>
 );
 
-const FeAssignment = ({ report, showTeam, onToggleTeam }: { report: QuickReport; showTeam: boolean; onToggleTeam: () => void }) => (
+/** The team panel reads the sprint when it opens (and when you come back to the page), so its counts always agree with the Tasks list. */
+const useLiveTeam = (open: boolean) => {
+  const [team, setTeam] = useState<QuickTeamMember[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    let alive = true;
+    const load = () => quickApi.team().then(t => { if (alive) { setTeam(t); setError(null); } }).catch(e => { if (alive) setError(e instanceof Error ? e.message : 'Could not read the sprint'); });
+    load();
+    window.addEventListener('focus', load);
+    return () => { alive = false; window.removeEventListener('focus', load); };
+  }, [open]);
+  return { team, error };
+};
+
+const FeAssignment = ({ report, showTeam, onToggleTeam }: { report: QuickReport; showTeam: boolean; onToggleTeam: () => void }) => {
+  const { team, error } = useLiveTeam(showTeam);
+  return (
   <>
     <QuickList items={report.feCandidates} unit="ticket" groups={FE_GROUPS} textOf={feTextOf} placeholder="Search key, summary, client, area or person…"
       empty="No FE tickets to place right now."
-      belowControls={showTeam && report.feTeam.length > 0 ? (
+      belowControls={showTeam ? (
         <div className="mb-3 p-3 rounded-lg bg-white border border-gray-200">
-          <FeTeam team={report.feTeam} />
-          <p className="text-xs text-gray-500 mt-2">Aligned means in progress and not blocked.</p>
+          {error ? <p className="text-sm text-red-700">❌ {error}</p> : !team ? <p className="text-sm text-gray-500">Reading the sprint…</p> : team.length === 0 ? <p className="text-sm text-gray-500">Nobody on the FE team has a ticket in this sprint.</p> : <FeTeam team={team} />}
+          <p className="text-xs text-gray-500 mt-2">Aligned = in progress and not blocked, read from the sprint just now. L marks large tickets (L or XL); the size comes from the last report run.</p>
         </div>
       ) : undefined}
       extra={report.feTeam.length > 0 ? <button onClick={onToggleTeam} className="px-3 py-1 rounded-lg text-sm font-medium bg-white ring-1 ring-gray-300 text-gray-700 hover:bg-gray-100 whitespace-nowrap">{showTeam ? 'Hide' : 'Show'} who has what</button> : undefined}
@@ -257,7 +297,8 @@ const FeAssignment = ({ report, showTeam, onToggleTeam }: { report: QuickReport;
         </table>
       )} />
   </>
-);
+  );
+};
 
 // ---------------------------------------------------------------- 3. my tickets
 type MineRow = QuickGroup['tickets'][number] & { groupTitle: string };

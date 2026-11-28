@@ -429,6 +429,8 @@ export interface QuickReport {
   myTickets: { source: 'ai' | 'rules'; groups: QuickGroup[] };
   notes: string[];
 }
+export interface QuickTeamWork { key: string; url: string; summary: string; clients: string[]; size: QuickSize | null }
+export interface QuickTeamMember { name: string; aligned: number; clients: { name: string; n: number }[]; work: QuickTeamWork[] }
 export interface QuickStatus {
   running: boolean; lastRunAt: string | null; lastStatus: 'running' | 'ok' | 'failed' | null; lastError: string | null; lastDurationMs: number | null;
   reportReady: boolean; generatedAt: string | null; nextRunAt: string | null; disabled: boolean;
@@ -439,6 +441,8 @@ export interface QuickStatus {
 
 export const quickApi = {
   status: async (): Promise<QuickStatus> => (await apiClient.get('/quick/status')).data.data,
+  /** Who has what, read from the sprint right now: aligned tickets only. */
+  team: async (): Promise<QuickTeamMember[]> => (await apiClient.get('/quick/team')).data.data,
   report: async (): Promise<{ report: QuickReport | null; status: QuickStatus }> => (await apiClient.get('/quick/report')).data.data,
   /** Run now. Resolves with the new state; a run already going is not an error. */
   run: async (): Promise<QuickStatus> => {

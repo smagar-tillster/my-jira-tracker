@@ -4,7 +4,7 @@ import { getIssuesFromFilter } from '../jiraService.js';
 import { getAllFETeamMembers } from '../feteamService.js';
 import * as store from './store.js';
 import { runQuickAnalysis, quickConfig } from './runner.js';
-import { isDue, nextRunAt } from './rules.js';
+import { isDue, nextRunAt, teamView } from './rules.js';
 
 const sprintFilter = () => process.env.JIRA_FILTER_ID_SPRINT || process.env.JIRA_FILTER_ID || '';
 const meFilter = () => process.env.JIRA_FILTER_ID_ME || '';
@@ -48,6 +48,13 @@ export const createQuickService = ({ run = runQuickAnalysis, deps = realDeps, cf
     };
   };
 
+  /** Who has what, read from the sprint right now (so it always agrees with the Tasks list); sizes come from earlier runs, when the ticket has not changed since. */
+  const team = async () => {
+    const d = deps(now);
+    const sprint = await d.fetchSprint();
+    return teamView(sprint, d.feMembers, (i) => store.getAnalysis(i.key, i.updated)?.size ?? null);
+  };
+
   const status = () => {
     const s = store.getState();
     const cfg = cfgOf();
@@ -71,7 +78,7 @@ export const createQuickService = ({ run = runQuickAnalysis, deps = realDeps, cf
   };
 
   return {
-    runNow, status, currentReport, tick,
+    runNow, status, currentReport, team, tick,
     isRunning: () => running,
     markRead: (key, read) => store.setRead(key, read, now().toISOString()),
     markViewed: () => store.markViewed(now().toISOString()),
