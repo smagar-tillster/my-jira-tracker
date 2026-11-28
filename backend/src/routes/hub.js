@@ -104,6 +104,14 @@ router.get('/hub/sources', async (req, res) => {
 });
 
 /**
+ * GET /api/hub/config
+ * Jira base URL, so ticket keys in markdown reports can be turned into links.
+ */
+router.get('/hub/config', (req, res) => {
+  res.json({ success: true, data: { jiraBase: (process.env.JIRA_HOST || '').replace(/\/+$/, '') } });
+});
+
+/**
  * GET /api/hub/:source/files
  * HTML reports in the source folder, newest first.
  */

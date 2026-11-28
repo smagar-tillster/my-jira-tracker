@@ -323,6 +323,7 @@ export interface HubSource { id: string; label: string; available: boolean; /** 
 export interface HubReportFile { path: string; name: string; size: number; modifiedAt: string }
 
 export const hubApi = {
+  getConfig: async (): Promise<{ jiraBase: string }> => (await apiClient.get('/hub/config')).data.data,
   getSources: async (): Promise<HubSource[]> => (await apiClient.get('/hub/sources')).data.data,
   getFiles: async (source: string): Promise<HubReportFile[]> => (await apiClient.get(`/hub/${source}/files`)).data.data,
   /** URL the iframe loads; relative links inside the report resolve under the same prefix. */

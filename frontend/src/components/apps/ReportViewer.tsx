@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import MarkdownReport from './MarkdownReport';
 import { hubApi, HubReportFile } from '../../services/api';
 
 interface ReportViewerProps {
@@ -109,10 +109,8 @@ const ReportViewer: React.FC<ReportViewerProps> = ({ source, title, latestOnly }
           </div>
         )}
         {url && isMd && (
-          <div className="absolute inset-0 overflow-auto p-6">
-            <article className="prose prose-sm max-w-4xl mx-auto">
-              <ReactMarkdown components={{ a: ({ node, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" /> }}>{md ?? 'Loading…'}</ReactMarkdown>
-            </article>
+          <div className="absolute inset-0 overflow-auto p-6 bg-gray-50">
+            <MarkdownReport source={md ?? 'Loading…'} />
           </div>
         )}
         {url && !isMd && (
