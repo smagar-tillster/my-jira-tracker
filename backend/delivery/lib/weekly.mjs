@@ -152,23 +152,22 @@ const defectsComment = (en, prev) => {
   return `${s.createdThisWeek} new defects this week${move}, ${s.resolvedThisWeek} resolved, ${s.openNow} open overall.${tt ? ` Most affected: ${tt}.` : ''}${p ? ` Biggest pattern: ${p.name} (${p.count} of ${s.createdThisWeek}), plan: ${en.plan ? 'see the defects report' : 'none yet'}.` : ''}`;
 };
 
-/** Gather facts for a week and save them (json + md). Keeps an earlier narrative but marks it stale. */
-export const buildWeek = async ({ id, getFlags, T = today(), staleDays = 5 }) => {
-  const w = id ? weekById(id) : weekOf(T);
-  const asOf = T < w.to ? T : w.to;
+/**
+ * The important tickets (focus items + tickets starred in My Tracker), each with its facts, grouped under one tenant: a focus item that
+ * names a single tenant wins, else the ticket's first client. Returns { byKey: Map(key -> { row, tenant, inits, whys }), flags }.
+ */
+export const gatherImportant = async ({ getFlags, from, T, staleDays = 5 }) => {
   const focus = loadFocus().items.filter((i) => !i.archived);
   const collected = [];
-  for (const item of focus) collected.push(await collect(item, { staleDays, T: asOf }));
+  for (const item of focus) collected.push(await collect(item, { staleDays, T }));
   const covered = new Set(collected.flatMap((c) => c.rows.map((r) => r.key)));
   const flags = getFlags ? await getFlags() : { keys: [], source: 'not read' };
   const extra = flags.keys.filter((k) => !covered.has(k));
   if (extra.length) {
-    const c = await collect({ name: 'Starred tickets', why: 'starred in My Tracker', seeds: extra, tenants: [], keywords: [] }, { staleDays, T: asOf, hop: false });
-    c.rows = c.rows.filter((r) => !r.t || r.t.statusCategory !== 'Done' || String(r.lastAct || '') >= w.from); // old closed stars are not news
+    const c = await collect({ name: 'Starred tickets', why: 'starred in My Tracker', seeds: extra, tenants: [], keywords: [] }, { staleDays, T, hop: false });
+    c.rows = c.rows.filter((r) => !r.t || r.t.statusCategory !== 'Done' || String(r.lastAct || '') >= from); // old closed stars are not news
     collected.push(c);
   }
-
-  // group every important ticket under one tenant: a focus item that names a single tenant wins, else the ticket's first client
   const byKey = new Map();
   for (const c of collected) {
     const pref = c.item.tenants?.length === 1 ? c.item.tenants[0] : null;
@@ -180,6 +179,14 @@ export const buildWeek = async ({ id, getFlags, T = today(), staleDays = 5 }) =>
       byKey.set(r.key, e);
     }
   }
+  return { byKey, flags };
+};
+
+/** Gather facts for a week and save them (json + md). Keeps an earlier narrative but marks it stale. */
+export const buildWeek = async ({ id, getFlags, T = today(), staleDays = 5 }) => {
+  const w = id ? weekById(id) : weekOf(T);
+  const asOf = T < w.to ? T : w.to;
+  const { byKey, flags } = await gatherImportant({ getFlags, from: w.from, T: asOf, staleDays });
   const groups = new Map();
   for (const e of byKey.values()) {
     if (!groups.has(e.tenant)) groups.set(e.tenant, { rows: [], inits: new Set(), whys: new Set() });
