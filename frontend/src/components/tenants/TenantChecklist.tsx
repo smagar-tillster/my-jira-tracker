@@ -1,31 +1,32 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { tenantsApi, TenantDetailData } from '../../services/api';
 
-type Props = { id: string; data: TenantDetailData; reload: () => Promise<void>; onError: (m: string) => void };
+type Props = { id: string; data: TenantDetailData; editing: boolean; reload: () => Promise<void>; onError: (m: string) => void };
 
-const iconBtn = 'px-1 text-gray-400 hover:text-gray-700';
+const iconBtn = 'px-1.5 text-gray-400 hover:text-gray-700';
+const inputCls = 'flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-1 text-base';
 
-/** The tenant's own onboarding checklist, started from the default list. Tick items off; turn on Editing to rename, add, remove or reorder. */
-export default function TenantChecklist({ id, data, reload, onError }: Props) {
-  const [editing, setEditing] = useState(false);
-  const [renaming, setRenaming] = useState<{ kind: 'item' | 'group'; id: number; text: string } | null>(null);
+/** A title box that saves when you leave it (or press Enter). */
+function TitleInput({ value, onSave, className = inputCls }: { value: string; onSave: (v: string) => void; className?: string }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const commit = () => { const t = v.trim(); if (!t) setV(value); else if (t !== value) onSave(t); };
+  return <input value={v} onChange={e => setV(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setV(value); }} className={className} />;
+}
+
+/** The tenant's own onboarding checklist, started from the default list. Tick items off; the page's Edit button makes every title editable at once. */
+export default function TenantChecklist({ id, data, editing, reload, onError }: Props) {
+  const [filter, setFilter] = useState<'remaining' | 'all'>('remaining');
   const [adding, setAdding] = useState<{ kind: 'item' | 'group'; gid?: number; text: string } | null>(null);
-  const [closed, setClosed] = useState<Set<number>>(new Set());
+  const [opened, setOpened] = useState<Set<number>>(new Set());
   const { progress, checklist } = data;
 
   const run = async (fn: () => Promise<unknown>) => {
     try { await fn(); await reload(); } catch (e: any) { onError(e?.response?.data?.error || e?.message || 'Could not save'); }
   };
-  const toggleClosed = (gid: number) => setClosed(prev => { const n = new Set(prev); if (n.has(gid)) n.delete(gid); else n.add(gid); return n; });
-  const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
-  const today = new Date().toISOString().slice(0, 10);
+  const toggleOpen = (gid: number) => setOpened(prev => { const n = new Set(prev); if (n.has(gid)) n.delete(gid); else n.add(gid); return n; });
+  const showRemaining = filter === 'remaining' && !editing;
 
-  const submitRename = () => {
-    if (!renaming || !renaming.text.trim()) return setRenaming(null);
-    const r = renaming;
-    setRenaming(null);
-    run(() => (r.kind === 'item' ? tenantsApi.updateItem(id, r.id, { title: r.text }) : tenantsApi.renameGroup(id, r.id, r.text)));
-  };
   const submitAdd = () => {
     if (!adding || !adding.text.trim()) return setAdding(null);
     const a = adding;
@@ -39,87 +40,78 @@ export default function TenantChecklist({ id, data, reload, onError }: Props) {
     [ids[idx], ids[j]] = [ids[j], ids[idx]];
     run(() => tenantsApi.orderGroups(id, ids));
   };
-
-  const textInput = (value: string, onChange: (v: string) => void, onSubmit: () => void, onCancel: () => void, placeholder = '') => (
-    <input autoFocus value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)}
-      onKeyDown={e => { if (e.key === 'Enter') onSubmit(); if (e.key === 'Escape') onCancel(); }}
-      onBlur={onSubmit} className="flex-1 border border-gray-300 rounded px-2 py-0.5 text-sm" />
+  const addBox = (placeholder: string) => (
+    <input autoFocus value={adding!.text} placeholder={placeholder} onChange={e => setAdding({ ...adding!, text: e.target.value })}
+      onKeyDown={e => { if (e.key === 'Enter') submitAdd(); if (e.key === 'Escape') setAdding(null); }} onBlur={submitAdd} className={inputCls} />
   );
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-xs text-gray-500">{progress.done} of {progress.total} done{progress.notApplicable > 0 && ` · ${progress.notApplicable} not applicable`}</span>
-        <div className="flex gap-2">
-          <button onClick={() => setEditing(e => !e)} className={`px-3 py-1 rounded text-sm ${editing ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>✎ {editing ? 'Editing' : 'Edit'}</button>
-          {editing && (
-            <button onClick={() => { if (window.confirm('Replace this checklist with the default list? Ticks, notes of progress and your changes will be lost.')) run(() => tenantsApi.resetChecklist(id)); }}
-              className="px-3 py-1 rounded text-sm bg-gray-100 text-gray-700 hover:bg-gray-200">Reset from template</button>
-          )}
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
+        <h3 className="font-semibold text-lg text-gray-900">Onboarding checklist <span className="font-normal text-base text-gray-500">· {progress.done} of {progress.total} done{progress.notApplicable > 0 && ` · ${progress.notApplicable} not applicable`}</span></h3>
+        <div className="flex items-center gap-2">
+          {editing && <button onClick={() => { if (window.confirm('Replace this checklist with the default list? Ticks and your changes will be lost.')) run(() => tenantsApi.resetChecklist(id)); }} className="px-3 py-1 rounded-lg text-sm bg-white border border-gray-300 text-gray-700 hover:bg-gray-50">Reset from template</button>}
+          <div role="group" aria-label="Checklist filter" className="flex border border-gray-300 rounded-lg overflow-hidden text-sm">
+            <button aria-pressed={showRemaining} onClick={() => setFilter('remaining')} className={`px-3 py-1 ${showRemaining ? 'bg-blue-50 text-blue-800 font-medium' : 'bg-white text-gray-700'}`}>Remaining ({progress.total - progress.done})</button>
+            <button aria-pressed={!showRemaining} onClick={() => setFilter('all')} className={`px-3 py-1 border-l border-gray-300 ${!showRemaining ? 'bg-blue-50 text-blue-800 font-medium' : 'bg-white text-gray-700'}`}>All ({progress.total})</button>
+          </div>
         </div>
       </div>
-      <div className="h-1.5 rounded bg-gray-100 my-2"><div className="h-1.5 rounded bg-green-500" style={{ width: `${pct}%` }} /></div>
 
+      <div className={`grid gap-2.5 items-start ${editing ? '' : 'md:grid-cols-2'}`}>
       {checklist.map((g, gi) => {
         const live = g.items.filter(i => !i.na);
-        const open = !closed.has(g.id);
+        const doneCount = live.filter(i => i.done).length;
+        const complete = live.length > 0 && doneCount === live.length;
+        const open = editing || opened.has(g.id);
+        const rows = showRemaining ? g.items.filter(i => !i.done && !i.na) : g.items;
         return (
-          <div key={g.id} className="mt-3">
-            <div className="flex items-center justify-between text-sm font-semibold text-gray-800">
-              <button onClick={() => toggleClosed(g.id)} className="flex items-center gap-1 text-left">
-                <span className="text-gray-400 w-3">{open ? '▾' : '▸'}</span>
-                {renaming?.kind === 'group' && renaming.id === g.id
-                  ? textInput(renaming.text, text => setRenaming({ ...renaming, text }), submitRename, () => setRenaming(null))
-                  : <span>{g.title}</span>}
-                <span className="text-xs font-normal text-gray-500 ml-1">{live.filter(i => i.done).length} of {live.length}</span>
-              </button>
+          <div key={g.id} className={`rounded-xl border ${complete && !editing ? 'border-gray-200' : 'border-blue-200'} bg-white px-3 py-1.5`}>
+            <div className="flex items-center gap-1 text-base font-semibold text-gray-800">
               {editing && (
-                <span className="text-sm">
+                <span className="flex items-center shrink-0">
+                  <button className={iconBtn} title="Delete group" onClick={() => { if (window.confirm(`Delete the group "${g.title}" and its items?`)) run(() => tenantsApi.deleteGroup(id, g.id)); }}>✕</button>
                   <button className={iconBtn} title="Move up" onClick={() => move(gi, -1)}>↑</button>
                   <button className={iconBtn} title="Move down" onClick={() => move(gi, 1)}>↓</button>
-                  <button className={iconBtn} title="Rename group" onClick={() => setRenaming({ kind: 'group', id: g.id, text: g.title })}>✎</button>
-                  <button className={iconBtn} title="Delete group" onClick={() => { if (window.confirm(`Delete the group "${g.title}" and its items?`)) run(() => tenantsApi.deleteGroup(id, g.id)); }}>✕</button>
                 </span>
               )}
+              {editing
+                ? <TitleInput value={g.title} onSave={t => run(() => tenantsApi.renameGroup(id, g.id, t))} className={`${inputCls} font-semibold`} />
+                : <button onClick={() => toggleOpen(g.id)} className="flex items-center gap-1 text-left">
+                    <span className="text-gray-400 w-3">{open ? '▾' : '▸'}</span>
+                    {complete && <span className="text-green-700">✓</span>}<span>{g.title}</span>
+                  </button>}
+              {!editing && <span className="ml-auto flex items-center gap-2 shrink-0"><span className="w-14 h-1.5 rounded bg-gray-200 overflow-hidden"><span className="block h-1.5 bg-blue-600" style={{ width: `${live.length ? Math.round(doneCount / live.length * 100) : 0}%` }} /></span><span className={`text-sm font-medium ${complete ? 'text-green-700' : 'text-blue-800'}`}>{doneCount}/{live.length}</span></span>}
             </div>
             {open && (
-              <div>
-                {g.items.map(i => {
-                  const overdue = !i.done && !i.na && i.due && i.due < today;
-                  return (
-                    <div key={i.id} className="flex items-center gap-2 py-1 border-t border-gray-100 text-sm">
-                      {i.na
-                        ? <span className="w-4 text-center text-gray-400">–</span>
-                        : <input type="checkbox" checked={i.done} onChange={e => run(() => tenantsApi.updateItem(id, i.id, { done: e.target.checked }))} className="w-4 h-4" />}
-                      {renaming?.kind === 'item' && renaming.id === i.id
-                        ? textInput(renaming.text, text => setRenaming({ ...renaming, text }), submitRename, () => setRenaming(null))
-                        : <span className={`flex-1 ${i.na ? 'line-through text-gray-400' : i.done ? 'text-gray-500' : 'text-gray-800'}`}>{i.title}</span>}
-                      {i.na && <span className="px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-500">Not applicable</span>}
-                      {i.added && !i.na && <span className="px-2 py-0.5 rounded text-xs bg-blue-100 text-blue-800">Added for this tenant</span>}
-                      {overdue && <span className="px-2 py-0.5 rounded text-xs bg-red-100 text-red-800">due {i.due}, passed</span>}
-                      {!overdue && i.due && !i.na && <span className="text-xs text-gray-500">{i.due}</span>}
-                      {editing && (
-                        <span className="flex items-center gap-1 text-sm">
-                          <input type="date" value={i.due || ''} onChange={e => run(() => tenantsApi.updateItem(id, i.id, { due: e.target.value || null }))} className="border border-gray-200 rounded px-1 text-xs" title="Due date" />
-                          <button className={iconBtn} title={i.na ? 'Applies again' : 'Not applicable'} onClick={() => run(() => tenantsApi.updateItem(id, i.id, { na: !i.na }))}>{i.na ? '↺' : '⊘'}</button>
-                          <button className={iconBtn} title="Rename" onClick={() => setRenaming({ kind: 'item', id: i.id, text: i.title })}>✎</button>
-                          <button className={iconBtn} title="Delete" onClick={() => run(() => tenantsApi.deleteItem(id, i.id))}>✕</button>
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
+              <div className="mt-1">
+                {rows.length === 0 && !editing && <div className="py-2 text-sm text-gray-500 border-t border-gray-100">{live.length === 0 ? 'Nothing here.' : 'All done.'}</div>}
+                {rows.map(i => (
+                  <div key={i.id} className="flex items-center gap-2 py-2 border-t border-gray-100 text-base">
+                    {editing && <button className={iconBtn} title="Delete" onClick={() => run(() => tenantsApi.deleteItem(id, i.id))}>✕</button>}
+                    <button className={`px-1.5 text-sm shrink-0 ${i.na ? 'text-amber-600 hover:text-amber-800' : 'text-gray-400 hover:text-gray-700'}`} title={i.na ? 'Applies again' : 'Not applicable'} onClick={() => run(() => tenantsApi.updateItem(id, i.id, { na: !i.na }))}>{i.na ? '↺' : 'N/A'}</button>
+                    {i.na
+                      ? <span className="w-5 text-center text-gray-400">–</span>
+                      : <input type="checkbox" checked={i.done} onChange={e => run(() => tenantsApi.updateItem(id, i.id, { done: e.target.checked }))} className="w-5 h-5" />}
+                    {editing
+                      ? <TitleInput value={i.title} onSave={t => run(() => tenantsApi.updateItem(id, i.id, { title: t }))} />
+                      : <span className={`flex-1 ${i.na ? 'line-through text-gray-400' : i.done ? 'text-gray-500' : 'text-gray-800'}`}>{i.title}</span>}
+                    {i.na && !editing && <span className="px-2.5 py-0.5 rounded-full text-sm bg-gray-100 text-gray-500">Not applicable</span>}
+                    {i.added && !i.na && <span className="px-2.5 py-0.5 rounded-full text-sm bg-blue-100 text-blue-800 whitespace-nowrap">Added for this tenant</span>}
+                  </div>
+                ))}
                 {editing && (adding?.kind === 'item' && adding.gid === g.id
-                  ? <div className="flex py-1 border-t border-gray-100">{textInput(adding.text, text => setAdding({ ...adding, text }), submitAdd, () => setAdding(null), 'New item')}</div>
-                  : <button onClick={() => setAdding({ kind: 'item', gid: g.id, text: '' })} className="py-1 text-xs text-gray-500 hover:text-gray-800 border-t border-gray-100 w-full text-left">＋ Add item</button>)}
+                  ? <div className="flex py-2 border-t border-gray-100">{addBox('New item')}</div>
+                  : <button onClick={() => setAdding({ kind: 'item', gid: g.id, text: '' })} className="py-2 text-sm text-gray-500 hover:text-gray-800 border-t border-gray-100 w-full text-left">＋ Add item</button>)}
               </div>
             )}
           </div>
         );
       })}
+      </div>
       {editing && (adding?.kind === 'group'
-        ? <div className="flex mt-3">{textInput(adding.text, text => setAdding({ ...adding, text }), submitAdd, () => setAdding(null), 'New group')}</div>
-        : <button onClick={() => setAdding({ kind: 'group', text: '' })} className="mt-3 text-xs text-gray-500 hover:text-gray-800">＋ Add group</button>)}
+        ? <div className="flex mt-4">{addBox('New group')}</div>
+        : <button onClick={() => setAdding({ kind: 'group', text: '' })} className="mt-4 text-sm text-gray-500 hover:text-gray-800">＋ Add group</button>)}
     </div>
   );
 }

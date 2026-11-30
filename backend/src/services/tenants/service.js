@@ -5,6 +5,7 @@ import { DEFAULT_CHECKLIST } from './template.js';
 export const STATUSES = ['Onboarding', 'In UAT', 'In Prod', 'On hold', 'Retired'];
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const FIELD_GROUPS = ['Timeline', 'Integrations', 'Program'];
 const TEXT_FIELDS = { brand: 120, pos: 120, payment: 120, menuSource: 120, kioskModel: 120, loyalty: 120, fiscal: 120 };
 
 export class InputError extends Error {}
@@ -59,7 +60,7 @@ export const list = (now = today()) => store.listTenants().map((t) => {
 export const detail = (id, now = today()) => {
   const tenant = exists(id);
   const checklist = store.listChecklist(id);
-  return { tenant, links: store.listLinks(id), log: store.listLog(id), checklist, progress: progress(checklist), warnings: warningsFor(tenant, checklist, now), statuses: STATUSES };
+  return { tenant, fields: store.listFields(id), fieldGroups: FIELD_GROUPS, links: store.listLinks(id), log: store.listLog(id), checklist, progress: progress(checklist), warnings: warningsFor(tenant, checklist, now), statuses: STATUSES };
 };
 
 const autoLog = (id, text) => store.addLog(id, 'auto', text, isoNow());
@@ -95,6 +96,21 @@ export const update = (id, body = {}) => {
     if (patch.status === 'Onboarding') startChecklistIfNeeded(id);
   }
 };
+
+// ---- extra summary fields
+const ownField = (id, fid) => { const f = store.getField(fid); if (!f || f.tenantId !== id) bad('No such field'); return f; };
+export const addField = (id, { label, group = 'Program' }) => {
+  exists(id);
+  if (!FIELD_GROUPS.includes(group)) bad(`group is one of ${FIELD_GROUPS.join(', ')}`);
+  return store.addField(id, group, cleanText(label, 60, 'label') || bad('label is needed'));
+};
+export const updateField = (id, fid, body = {}) => {
+  const f = ownField(id, fid);
+  store.updateField(fid,
+    'label' in body ? (cleanText(body.label, 60, 'label') || bad('label is needed')) : f.label,
+    'value' in body ? (body.value === null ? null : cleanText(body.value, 300, 'value')) : f.value);
+};
+export const deleteField = (id, fid) => { ownField(id, fid); store.deleteField(fid); };
 
 // ---- links
 export const addLink = (id, { label, url }) => { exists(id); return store.addLink(id, cleanText(label, 80, 'label') || bad('label is needed'), cleanUrl(url)); };

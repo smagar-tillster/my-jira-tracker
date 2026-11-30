@@ -149,6 +149,23 @@ const withServer = async (fn) => {
 };
 import express from 'express';
 
+test('extra summary fields: add to a group, fill in, rename, delete, and stay with their own tenant', () => {
+  reset();
+  svc.create({ id: 'SAMPLE-PA' });
+  svc.create({ id: 'SAMPLE-CO' });
+  const fid = svc.addField('SAMPLE-PA', { label: ' Region ', group: 'Program' });
+  svc.updateField('SAMPLE-PA', fid, { value: 'LATAM' });
+  assert.deepEqual(svc.detail('SAMPLE-PA').fields, [{ id: fid, group: 'Program', label: 'Region', value: 'LATAM' }]);
+  svc.updateField('SAMPLE-PA', fid, { label: 'Market' });
+  assert.equal(svc.detail('SAMPLE-PA').fields[0].value, 'LATAM');
+  assert.equal(svc.detail('SAMPLE-CO').fields.length, 0);
+  throwsInput(() => svc.updateField('SAMPLE-CO', fid, { value: 'x' }), /No such field/);
+  throwsInput(() => svc.addField('SAMPLE-PA', { label: '' }), /label is needed/);
+  throwsInput(() => svc.addField('SAMPLE-PA', { label: 'X', group: 'Nope' }), /group is one of/);
+  svc.deleteField('SAMPLE-PA', fid);
+  assert.equal(svc.detail('SAMPLE-PA').fields.length, 0);
+});
+
 test('routes: create, read, edit and the 400 for bad input', async () => {
   reset();
   await withServer(async (call) => {

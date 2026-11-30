@@ -117,6 +117,15 @@ export function initDb() {
       sort      INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS tenant_fields (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+      grp       TEXT NOT NULL DEFAULT 'Program',
+      label     TEXT NOT NULL,
+      value     TEXT,
+      sort      INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS tenant_log (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,
       tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

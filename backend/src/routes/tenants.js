@@ -24,6 +24,10 @@ export const createTenantsRouter = ({ svc = service } = {}) => {
   router.get('/tenants/:id', h((req) => svc.detail(req.params.id)));
   router.patch('/tenants/:id', sameMachineOnly, h((req) => { svc.update(req.params.id, req.body || {}); return svc.detail(req.params.id); }));
 
+  router.post('/tenants/:id/fields', sameMachineOnly, h((req) => ({ id: svc.addField(req.params.id, req.body || {}) }), 201));
+  router.patch('/tenants/:id/fields/:fid', sameMachineOnly, h((req) => svc.updateField(req.params.id, num(req.params.fid), req.body || {})));
+  router.delete('/tenants/:id/fields/:fid', sameMachineOnly, h((req) => svc.deleteField(req.params.id, num(req.params.fid))));
+
   router.post('/tenants/:id/links', sameMachineOnly, h((req) => ({ id: svc.addLink(req.params.id, req.body || {}) }), 201));
   router.patch('/tenants/:id/links/:linkId', sameMachineOnly, h((req) => svc.updateLink(req.params.id, num(req.params.linkId), req.body || {})));
   router.delete('/tenants/:id/links/:linkId', sameMachineOnly, h((req) => svc.deleteLink(req.params.id, num(req.params.linkId))));

@@ -572,8 +572,9 @@ export interface TenantListRow extends TenantSummary { checklist: { done: number
 export interface TenantCheckItem { id: number; groupId: number; title: string; done: boolean; na: boolean; due: string | null; added: boolean }
 export interface TenantCheckGroup { id: number; title: string; items: TenantCheckItem[] }
 export interface TenantWarning { kind: string; text: string }
+export interface TenantField { id: number; group: string; label: string; value: string | null }
 export interface TenantDetailData {
-  tenant: TenantSummary; links: { id: number; label: string; url: string }[]; log: { id: number; at: string; kind: 'note' | 'auto'; text: string }[];
+  tenant: TenantSummary; fields: TenantField[]; fieldGroups: string[]; links: { id: number; label: string; url: string }[]; log: { id: number; at: string; kind: 'note' | 'auto'; text: string }[];
   checklist: TenantCheckGroup[]; progress: { done: number; total: number; notApplicable: number }; warnings: TenantWarning[]; statuses: string[];
 }
 
@@ -583,6 +584,9 @@ export const tenantsApi = {
   detail: async (id: string): Promise<TenantDetailData> => (await apiClient.get(tn(id))).data.data,
   create: async (body: { id: string; brand?: string; status?: string }): Promise<{ id: string }> => (await apiClient.post('/tenants', body)).data.data,
   update: async (id: string, body: Partial<TenantSummary>): Promise<TenantDetailData> => (await apiClient.patch(tn(id), body)).data.data,
+  addField: async (id: string, body: { label: string; group: string }) => (await apiClient.post(`${tn(id)}/fields`, body)).data.data,
+  updateField: async (id: string, fid: number, body: Partial<Pick<TenantField, 'label' | 'value'>>) => (await apiClient.patch(`${tn(id)}/fields/${fid}`, body)).data.data,
+  deleteField: async (id: string, fid: number) => (await apiClient.delete(`${tn(id)}/fields/${fid}`)).data.data,
   addLink: async (id: string, body: { label: string; url: string }) => (await apiClient.post(`${tn(id)}/links`, body)).data.data,
   deleteLink: async (id: string, linkId: number) => (await apiClient.delete(`${tn(id)}/links/${linkId}`)).data.data,
   addNote: async (id: string, text: string) => (await apiClient.post(`${tn(id)}/log`, { text })).data.data,

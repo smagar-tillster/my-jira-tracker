@@ -34,6 +34,16 @@ export const addLink = (tenantId, label, url) => {
 export const updateLink = (id, label, url) => getDb().prepare('UPDATE tenant_links SET label = ?, url = ? WHERE id = ?').run(label, url, id);
 export const deleteLink = (id) => getDb().prepare('DELETE FROM tenant_links WHERE id = ?').run(id);
 
+// ---- extra summary fields (added by the user, per tenant)
+export const listFields = (tenantId) => getDb().prepare('SELECT id, grp AS "group", label, value FROM tenant_fields WHERE tenant_id = ? ORDER BY sort, id').all(tenantId);
+export const getField = (id) => getDb().prepare('SELECT id, tenant_id AS tenantId, grp AS "group", label, value FROM tenant_fields WHERE id = ?').get(id);
+export const addField = (tenantId, group, label) => {
+  const sort = getDb().prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS n FROM tenant_fields WHERE tenant_id = ?').get(tenantId).n;
+  return getDb().prepare('INSERT INTO tenant_fields (tenant_id, grp, label, value, sort) VALUES (?, ?, ?, NULL, ?)').run(tenantId, group, label, sort).lastInsertRowid;
+};
+export const updateField = (id, label, value) => getDb().prepare('UPDATE tenant_fields SET label = ?, value = ? WHERE id = ?').run(label, value, id);
+export const deleteField = (id) => getDb().prepare('DELETE FROM tenant_fields WHERE id = ?').run(id);
+
 // ---- log
 export const listLog = (tenantId, limit = 200) => getDb().prepare('SELECT id, at, kind, text FROM tenant_log WHERE tenant_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(tenantId, limit);
 export const getLogEntry = (id) => getDb().prepare('SELECT id, tenant_id AS tenantId, kind FROM tenant_log WHERE id = ?').get(id);
