@@ -20,12 +20,9 @@ export const FLEET_URL =
 export const APPS: AppDef[] = [
   { id: 'tasks',         name: 'Tasks',                 icon: '📋', section: 'apps', description: 'Sprint and personal Jira tasks', keywords: ['jira', 'sprint', 'issues'] },
   { id: 'quickAnalysis', name: 'Quick Analysis',        icon: '🔍', section: 'apps', description: 'New sprint tickets, FE sizing and who could take them, and my priorities', keywords: ['new tickets', 'fe', 'size', 'assign', 'priority', 'sprint', 'my tickets'] },
-  { id: 'trends',        name: 'Reports',               icon: '📈', section: 'apps', description: 'Ticket trend report and defect analysis', keywords: ['report', 'reports', 'trend', 'chart', 'month', 'history', 'tickets', 'type', 'volume', 'defects'] },
-  { id: 'releases',      name: 'Release & PRs',         icon: '📦', section: 'apps', description: 'What was released, what is next, and PRs', keywords: ['release', 'pull request', 'delivery'] },
-  { id: 'prReviews',     name: 'PR Reviews',            icon: '📝', section: 'apps', description: 'Code review drafts for open PRs: read, then post', keywords: ['review', 'pull request', 'github', 'comments', 'drafts'] },
+  { id: 'trends',        name: 'Reports',               icon: '📈', section: 'apps', description: 'Ticket trends, plus the latest defects, UI tester and grooming reports', keywords: ['report', 'reports', 'trend', 'chart', 'month', 'history', 'tickets', 'type', 'volume', 'defects'] },
+  { id: 'releases',      name: 'Release & PRs',         icon: '📦', section: 'apps', description: 'What was released, what is next, PRs, and PR review drafts', keywords: ['release', 'pull request', 'delivery', 'pr reviews', 'review', 'github', 'comments', 'drafts'] },
   { id: 'monitoring',    name: 'Monitoring',            icon: '📡', section: 'apps', description: 'Fleet health and New Relic conditions', keywords: ['fleet', 'kiosk', 'health', 'newrelic', 'new relic', 'alerts', 'conditions', 'nr'] },
-  { id: 'mytester',      name: 'MyTester',              icon: '🧪', section: 'apps', description: 'Test reports', keywords: ['test', 'qa', 'report'] },
-  { id: 'defects',       name: 'Defects',               icon: '🐞', section: 'apps', description: 'Defect reports', keywords: ['bugs', 'report'] },
   { id: 'accomplishments', name: 'Accomplishments',     icon: '🏆', section: 'apps', description: 'Sprint highlights and manual entries', comingSoon: true, keywords: ['wins', 'highlights'] },
 
   { id: 'configViewer',  name: 'Config Viewer',         icon: '⚙️', section: 'tools', description: 'Browse tenant configuration', comingSoon: true, keywords: ['tenant', 'json'] },

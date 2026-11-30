@@ -6,12 +6,11 @@ import ReleasePrReports from './components/ReleasePrReports';
 import AppDrawer from './components/shell/AppDrawer';
 import TabStrip from './components/shell/TabStrip';
 import NotificationBell, { BellItem } from './components/shell/NotificationBell';
-import PrReviews from './components/PrReviews';
 import MonitoringApp from './components/apps/MonitoringApp';
-import ReportViewer from './components/apps/ReportViewer';
 import ComingSoon from './components/apps/ComingSoon';
 import { APP_BY_ID } from './apps/registry';
-import { jiraApi, reviewsApi, quickApi } from './services/api';
+import { jiraApi, reviewsApi, quickApi, hubApi } from './services/api';
+import { unseenReports, REPORTS_TAB_KEY } from './utils/reportSeen';
 import { JiraIssue } from './types';
 
 const OPEN_APPS_KEY = 'mytracker.openApps.v1';
@@ -91,6 +90,18 @@ function App() {
     return () => { alive = false; clearInterval(t); window.removeEventListener('focus', poll); window.removeEventListener('reviews-changed', poll); };
   }, []);
 
+  // Bell: a scheduled job put a new report in a reports folder. It clears once that report is shown. Quiet on failure.
+  const [newReports, setNewReports] = useState<{ id: string; label: string }[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const poll = () => hubApi.getLatest().then(l => { if (alive) setNewReports(unseenReports(l).map(r => ({ id: r.id, label: r.label }))); }).catch(() => {});
+    poll();
+    const t = setInterval(poll, 60000);
+    window.addEventListener('focus', poll);
+    window.addEventListener('reports-seen', poll);
+    return () => { alive = false; clearInterval(t); window.removeEventListener('focus', poll); window.removeEventListener('reports-seen', poll); };
+  }, []);
+
   // Bell: Quick Analysis found new tickets in the sprint. It clears when the Quick Analysis page is opened. Quiet on failure.
   useEffect(() => {
     let alive = true;
@@ -107,8 +118,12 @@ function App() {
       ? [{ id: 'quick-analysis', icon: '🔍', text: `Quick analysis: ${quickNew} new ticket${quickNew === 1 ? '' : 's'}`, detail: 'See the new tickets, FE suggestions and my priorities', onClick: () => openApp('quickAnalysis') }]
       : []),
     ...(reviewDrafts > 0
-      ? [{ id: 'review-drafts', icon: '📝', text: `${reviewDrafts} PR review draft${reviewDrafts === 1 ? '' : 's'} ready`, detail: 'Read them and post from PR Reviews', onClick: () => openApp('prReviews') }]
+      ? [{ id: 'review-drafts', icon: '📝', text: `${reviewDrafts} PR review draft${reviewDrafts === 1 ? '' : 's'} ready`, detail: 'Read them and post from PR Reviews', onClick: () => { try { sessionStorage.setItem('mytracker.releases.subtab', 'reviews'); } catch { /* the page just opens on its default tab */ } openApp('releases'); window.dispatchEvent(new Event('releases-subtab')); } }]
       : []),
+    ...newReports.map(r => ({
+      id: `report-${r.id}`, icon: '🗂️', text: `New report: ${r.label}`, detail: 'A scheduled job just updated it',
+      onClick: () => { try { sessionStorage.setItem(REPORTS_TAB_KEY, `job:${r.id}`); } catch { /* opens on its default report */ } openApp('trends'); window.dispatchEvent(new Event('reports-tab')); },
+    })),
   ];
 
   // Ctrl/Cmd+K toggles the apps drawer
@@ -257,17 +272,11 @@ function App() {
       case 'quickAnalysis':
         return <QuickAnalysis active={activeId === 'quickAnalysis'} />;
       case 'trends':
-        return <Trends />;
+        return <Trends active={activeId === 'trends'} />;
       case 'releases':
         return <ReleasePrReports />;
-      case 'prReviews':
-        return <PrReviews />;
       case 'monitoring':
         return <MonitoringApp />;
-      case 'mytester':
-        return <ReportViewer source="mytester" title={app.name} />;
-      case 'defects':
-        return <ReportViewer source="defects" title={app.name} />;
       default:
         return app?.comingSoon ? <ComingSoon icon={app.icon} name={app.name} description={app.description} /> : null;
     }

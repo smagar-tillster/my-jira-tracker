@@ -40,19 +40,25 @@ export const JIRA_HOST = (ENV.JIRA_HOST || '').replace(/\/$/, '');
 export const TRACKER_API = ENV.TRACKER_API_URL || `http://localhost:${ENV.PORT || 3050}/api`;
 export const PROJECT = ENV.JIRA_PROJECT_KEY || 'NGK';
 export const SPRINT_FILTER = ENV.JIRA_FILTER_ID_SPRINT || '';
+export const BOARD_ID = ENV.JIRA_BOARD_ID || '269'; // the board My Tracker reads sprints from
 
 const AUTH = `Basic ${Buffer.from(`${ENV.JIRA_EMAIL}:${ENV.JIRA_API_TOKEN}`).toString('base64')}`;
+
+/** Running totals for performance analysis: number of Jira calls and the time spent waiting on them (calls can overlap, so ms can exceed wall time). */
+export const jiraStats = { calls: 0, ms: 0, bytes: 0 };
 
 export const jira = async (method, url, body) => {
   if (!JIRA_HOST || !ENV.JIRA_EMAIL || !ENV.JIRA_API_TOKEN) {
     throw new Error('Missing JIRA_HOST / JIRA_EMAIL / JIRA_API_TOKEN (set in env or backend/.env)');
   }
+  const t0 = Date.now();
   const res = await fetch(`${JIRA_HOST}/rest/api/3${url}`, {
     method,
     headers: { Authorization: AUTH, 'Content-Type': 'application/json', Accept: 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
+  jiraStats.calls++; jiraStats.ms += Date.now() - t0; jiraStats.bytes += text.length;
   if (!res.ok) throw new Error(`Jira ${method} ${url} -> ${res.status}: ${text.slice(0, 400)}`);
   return text ? JSON.parse(text) : {};
 };

@@ -72,12 +72,20 @@ export const runQuickAnalysis = async ({
       candidates.push({ issue: i, origin: 'mine' });
     }
 
+    // The FE team is who the FE Team button shows on the Tasks page: the people flagged as FE team who have a ticket in the sprint.
+    const inSprint = new Set(sprint.map((i) => i.assignee));
+    const team = feMembers.filter((n) => inSprint.has(n));
+    const absent = feMembers.filter((n) => !inSprint.has(n));
+    // the work still outstanding for each of them (aligned tickets), sized like the candidates so large ones can be flagged
+    const teamAligned = sprint.filter((i) => team.includes(i.assignee) && bucketOf(i) === 'aligned');
+
     // size and a short analysis: cached per ticket until it is edited, so most runs make no model call
     const analysis = new Map();
     const missing = [];
-    for (const c of candidates) {
-      const hit = store.getAnalysis(c.issue.key, c.issue.updated);
-      if (hit) analysis.set(c.issue.key, hit); else missing.push(c.issue);
+    const toSize = [...new Map([...candidates.map((c) => c.issue), ...teamAligned].map((i) => [i.key, i])).values()];
+    for (const issue of toSize) {
+      const hit = store.getAnalysis(issue.key, issue.updated);
+      if (hit) analysis.set(issue.key, hit); else missing.push(issue);
     }
     let sizeFailed = 0; let sizeReason = '';
     for (let i = 0; i < missing.length; i += cfg.batch) {
@@ -94,10 +102,6 @@ export const runQuickAnalysis = async ({
     if (sizeFailed) notes.push(`Size and analysis could not be written for ${sizeFailed} ticket${sizeFailed === 1 ? '' : 's'}${sizeReason ? ` (${sizeReason})` : ''}; the start of the description is shown instead.`);
 
     // 3. who could take them: by load and related work, from the sprint.
-    // The FE team is who the FE Team button shows on the Tasks page: the people flagged as FE team who have a ticket in the sprint.
-    const inSprint = new Set(sprint.map((i) => i.assignee));
-    const team = feMembers.filter((n) => inSprint.has(n));
-    const absent = feMembers.filter((n) => !inSprint.has(n));
     const workloads = teamWorkload(sprint, team);
     if (!feMembers.length) notes.push('No FE team members are set. Mark them with the FE Team filter on the Tasks page to get assignment suggestions.');
     else if (!team.length) notes.push('Nobody on the FE Team list has a ticket in this sprint, so there is no one to suggest.');
@@ -136,7 +140,9 @@ export const runQuickAnalysis = async ({
       generatedAt: startedIso, durationSec: Math.round((Date.now() - t0) / 100) / 10, baseline,
       counts: { sprint: sprint.length, newUnread: unreadKeys.size, feCandidates: feCandidates.length, myOpen: open.length },
       newTickets, feCandidates,
-      feTeam: workloads.map((w) => ({ name: w.name, aligned: w.aligned, blocked: w.blocked, clients: Object.entries(w.clients).sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n })), tickets: w.tickets })),
+      feTeam: workloads.map((w) => ({ name: w.name, aligned: w.aligned, blocked: w.blocked, clients: Object.entries(w.clients).sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n })), tickets: w.tickets,
+        // every aligned ticket, with its size when one is known: the outstanding work, large ones are shown apart
+        work: teamAligned.filter((i) => i.assignee === w.name).map((i) => ({ key: i.key, url: i.url, summary: i.summary, clients: clientsOf(i), size: analysis.get(i.key)?.size ?? null })) })),
       myTickets: { source, groups: myGroups }, notes,
     };
     store.finishRun({ status: 'ok', durationMs: Date.now() - t0, report, ...(newHash ? { groupHash: newHash, groups: storedGroups } : {}) });

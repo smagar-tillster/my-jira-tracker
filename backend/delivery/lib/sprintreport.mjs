@@ -67,16 +67,16 @@ export const saveSprintConfig = (n, c) => {
 };
 
 // ---------------------------------------------------------------- classification
-const bucketOf = (t) => {
+export const bucketOf = (t) => {
   if (t.statusCategory === 'Done') return 'Done';
-  if (t.status === 'Ready for QA') return 'Ready for QA';
+  if (t.status === 'Ready for QA' || t.status === 'In QA') return 'Ready for QA'; // "Ready for QA and above" counts as done (In QA is past Ready for QA)
   if (/blocked|waiting|clarification/i.test(t.status)) return 'Blocked / waiting';
   if (/returned by qa/i.test(t.status)) return 'Returned by QA';
   if (/to do|backlog|triage|open|ready to build/i.test(t.status)) return 'Not started';
   return 'In progress';
 };
 export const BUCKETS = ['Done', 'Ready for QA', 'In progress', 'Returned by QA', 'Blocked / waiting', 'Not started'];
-const isDoneBucket = (b) => b === 'Done' || b === 'Ready for QA';
+export const isDoneBucket = (b) => b === 'Done' || b === 'Ready for QA';
 const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
 
 const tenantOf = (t) => t.clients[0] || '(no client)';
@@ -91,8 +91,10 @@ export const fetchSprintTickets = async (sprint, conf, T = today()) => {
   const start = sprint.start || addDays(T, -14);
   const endExcl = addDays(sprint.state === 'closed' && sprint.complete ? sprint.complete : (sprint.state === 'active' ? T : sprint.end || T), 1); // JQL DURING ends at 00:00 of the date, so add a day
   const types = (conf.types || DEFAULT_CONFIG.types).map((x) => `"${x}"`).join(', ');
-  const worked = conf.workedOnly === false ? '' : ` AND (status CHANGED DURING ("${start}", "${endExcl}") OR resolved >= "${start}" OR created >= "${start}")`;
-  const fields = [...SEARCH_FIELDS, 'resolutiondate'];
+  // A ticket counts when it is still open work (rolled over or not), or when it is Ready for QA / In QA / Done and was actually worked in the
+  // sprint (a status change, a resolution or its creation). A ticket already at Ready for QA or above that merely rolled over is old: left out.
+  const worked = conf.workedOnly === false ? '' : ` AND (NOT (status in ("Ready for QA", "In QA") OR statusCategory = Done) OR status CHANGED DURING ("${start}", "${endExcl}") OR resolved >= "${start}" OR created >= "${start}")`;
+  const fields = SPRINT_FIELDS;
   const raw = await search(`project = ${PROJECT} AND sprint = ${sprint.id} AND issuetype in (${types})${worked} ORDER BY key ASC`, fields);
   const extra = (conf.include || []).length ? await search(`key in (${conf.include.join(',')})`, fields) : [];
   const excluded = new Set((conf.excludeTypes || []).map((x) => x.toLowerCase()));
@@ -101,11 +103,21 @@ export const fetchSprintTickets = async (sprint, conf, T = today()) => {
   return [...raw, ...extra].map((r) => ({ r, t: mapIssue(r) })).filter(({ t }) => {
     if (seen.has(t.key)) return false; seen.add(t.key);
     return !drop.has(t.key) && (!excluded.has(t.type.toLowerCase()) || (conf.include || []).includes(t.key));
-  }).map(({ r, t }) => ({
+  }).map(({ r }) => rowOf(r));
+};
+
+/** Fields read for a sprint row: the standard set plus what is needed to judge the size of the ask (time booked, subtasks, links, description). */
+export const SPRINT_FIELDS = [...SEARCH_FIELDS, 'resolutiondate', 'timespent', 'aggregatetimespent', 'subtasks', 'issuelinks']; // no description: it is the heaviest field and not needed
+/** One Jira issue as a sprint-report row. hours = time booked (incl. subtasks); subtasks / links / descLen = rough size of the ask. */
+export const rowOf = (r) => {
+  const t = mapIssue(r); const f = r.fields;
+  return {
     key: t.key, summary: t.summary, type: t.type, status: t.status, statusCategory: t.statusCategory, bucket: bucketOf(t), tenant: tenantOf(t), clients: t.clients, components: t.components,
     assignee: t.assignee || '', due: t.due, uat: t.uat, release: t.release, parentKey: t.parentKey, created: t.created, sprintsCount: t.sprints.length,
-    resolved: r.fields.resolutiondate ? String(r.fields.resolutiondate).slice(0, 10) : null, starred: false,
-  }));
+    resolved: f.resolutiondate ? String(f.resolutiondate).slice(0, 10) : null, starred: false, updated: t.updated || null,
+    hours: Math.round(((f.aggregatetimespent || f.timespent || 0) / 3600) * 10) / 10,
+    subtasks: (f.subtasks || []).length, links: (f.issuelinks || []).filter((l) => !/clone/i.test(l.type?.name || '')).length,
+  };
 };
 
 // ---------------------------------------------------------------- stats

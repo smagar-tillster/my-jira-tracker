@@ -94,6 +94,24 @@ export const teamWorkload = (sprintIssues, members) => members.slice().sort((a, 
 });
 
 /**
+ * Who has what, from the sprint as it is right now: for each FE team member with a ticket in the sprint, the aligned tickets (in progress and
+ * not blocked), the same rule as the Tasks list. `sizeOf(issue)` gives a known size (S, M, L, XL) or null. Nothing else is counted.
+ */
+export const teamView = (sprintIssues, feMembers, sizeOf = () => null) => {
+  const inSprint = new Set(sprintIssues.map((i) => i.assignee));
+  return feMembers.filter((n) => inSprint.has(n)).slice().sort((a, b) => a.localeCompare(b)).map((name) => {
+    const aligned = sprintIssues.filter((i) => i.assignee === name && bucketOf(i) === 'aligned');
+    const clients = {};
+    for (const c of aligned.flatMap(clientsOf)) clients[c] = (clients[c] || 0) + 1;
+    return {
+      name, aligned: aligned.length,
+      clients: Object.entries(clients).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c, n]) => ({ name: c, n })),
+      work: aligned.map((i) => ({ key: i.key, url: i.url, summary: i.summary, clients: clientsOf(i), size: sizeOf(i) || null })),
+    };
+  });
+};
+
+/**
  * Who could take a ticket: the FE team member with the lightest aligned load, where already holding tickets for the same client or
  * component counts in their favor (up to 3 tickets' worth), because related work is quicker for someone who already knows it.
  * `exclude` are people who cannot be suggested (the current assignee). Returns { name, why, alternatives } or null.

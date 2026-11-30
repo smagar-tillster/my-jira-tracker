@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.tillster.ngk-status-report</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/node</string>
+    <string>scripts/report.mjs</string>
+    <string>build</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/smagar/Documents/git/projects/my-jira-tracker/backend/delivery</string>
+  <!-- Fridays at 3:00 PM local time; if the Mac is asleep, it runs when it wakes -->
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key>
+    <integer>5</integer>
+    <key>Hour</key>
+    <integer>15</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/tmp/ngk-status-report.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/ngk-status-report.log</string>
+</dict>
+</plist>
