@@ -22,6 +22,7 @@ export const APPS: AppDef[] = [
   { id: 'quickAnalysis', name: 'Quick Analysis',        icon: '🔍', section: 'apps', description: 'New sprint tickets, FE sizing and who could take them, and my priorities', keywords: ['new tickets', 'fe', 'size', 'assign', 'priority', 'sprint', 'my tickets'] },
   { id: 'trends',        name: 'Reports',               icon: '📈', section: 'apps', description: 'Ticket trends, plus the latest defects, UI tester and grooming reports', keywords: ['report', 'reports', 'trend', 'chart', 'month', 'history', 'tickets', 'type', 'volume', 'defects'] },
   { id: 'releases',      name: 'Release & PRs',         icon: '📦', section: 'apps', description: 'What was released, what is next, PRs, and PR review drafts', keywords: ['release', 'pull request', 'delivery', 'pr reviews', 'review', 'github', 'comments', 'drafts'] },
+  { id: 'tenants',       name: 'Tenants',               icon: '🏢', section: 'apps', description: 'One page per tenant: summary, onboarding checklist, links and log', keywords: ['tenant', 'client', 'brand', 'onboarding', 'checklist', 'go live'] },
   { id: 'monitoring',    name: 'Monitoring',            icon: '📡', section: 'apps', description: 'Fleet health and New Relic conditions', keywords: ['fleet', 'kiosk', 'health', 'newrelic', 'new relic', 'alerts', 'conditions', 'nr'] },
   { id: 'accomplishments', name: 'Accomplishments',     icon: '🏆', section: 'apps', description: 'Sprint highlights and manual entries', comingSoon: true, keywords: ['wins', 'highlights'] },
 

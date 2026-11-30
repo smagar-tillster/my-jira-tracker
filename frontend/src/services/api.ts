@@ -562,3 +562,37 @@ export const trendsApi = {
     catch (e: any) { if (e?.response?.status === 409) return e.response.data.data; throw e; }
   },
 };
+
+// ── Tenant pages (summary, onboarding checklist, links, log) ──
+export interface TenantSummary {
+  id: string; brand: string; status: string; uatDate: string | null; prodDate: string | null; pos: string | null; payment: string | null;
+  menuSource: string | null; kioskModel: string | null; loyalty: string | null; fiscal: string | null;
+}
+export interface TenantListRow extends TenantSummary { checklist: { done: number; total: number; notApplicable: number }; warnings: number }
+export interface TenantCheckItem { id: number; groupId: number; title: string; done: boolean; na: boolean; due: string | null; added: boolean }
+export interface TenantCheckGroup { id: number; title: string; items: TenantCheckItem[] }
+export interface TenantWarning { kind: string; text: string }
+export interface TenantDetailData {
+  tenant: TenantSummary; links: { id: number; label: string; url: string }[]; log: { id: number; at: string; kind: 'note' | 'auto'; text: string }[];
+  checklist: TenantCheckGroup[]; progress: { done: number; total: number; notApplicable: number }; warnings: TenantWarning[]; statuses: string[];
+}
+
+const tn = (id: string) => `/tenants/${encodeURIComponent(id)}`;
+export const tenantsApi = {
+  list: async (): Promise<TenantListRow[]> => (await apiClient.get('/tenants')).data.data,
+  detail: async (id: string): Promise<TenantDetailData> => (await apiClient.get(tn(id))).data.data,
+  create: async (body: { id: string; brand?: string; status?: string }): Promise<{ id: string }> => (await apiClient.post('/tenants', body)).data.data,
+  update: async (id: string, body: Partial<TenantSummary>): Promise<TenantDetailData> => (await apiClient.patch(tn(id), body)).data.data,
+  addLink: async (id: string, body: { label: string; url: string }) => (await apiClient.post(`${tn(id)}/links`, body)).data.data,
+  deleteLink: async (id: string, linkId: number) => (await apiClient.delete(`${tn(id)}/links/${linkId}`)).data.data,
+  addNote: async (id: string, text: string) => (await apiClient.post(`${tn(id)}/log`, { text })).data.data,
+  deleteNote: async (id: string, logId: number) => (await apiClient.delete(`${tn(id)}/log/${logId}`)).data.data,
+  addGroup: async (id: string, title: string) => (await apiClient.post(`${tn(id)}/checklist/groups`, { title })).data.data,
+  renameGroup: async (id: string, gid: number, title: string) => (await apiClient.patch(`${tn(id)}/checklist/groups/${gid}`, { title })).data.data,
+  deleteGroup: async (id: string, gid: number) => (await apiClient.delete(`${tn(id)}/checklist/groups/${gid}`)).data.data,
+  orderGroups: async (id: string, ids: number[]) => (await apiClient.put(`${tn(id)}/checklist/order`, { ids })).data.data,
+  addItem: async (id: string, gid: number, title: string) => (await apiClient.post(`${tn(id)}/checklist/groups/${gid}/items`, { title })).data.data,
+  updateItem: async (id: string, iid: number, body: Partial<Pick<TenantCheckItem, 'title' | 'done' | 'na' | 'due'>>) => (await apiClient.patch(`${tn(id)}/checklist/items/${iid}`, body)).data.data,
+  deleteItem: async (id: string, iid: number) => (await apiClient.delete(`${tn(id)}/checklist/items/${iid}`)).data.data,
+  resetChecklist: async (id: string) => (await apiClient.post(`${tn(id)}/checklist/reset`)).data.data,
+};

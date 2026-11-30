@@ -93,6 +93,56 @@ export function initDb() {
     );
 
     -- Trends: a local copy of the NGK tickets that were in a sprint, with only what the trend pages count. Times are ISO-8601 as Jira gave them.
+    CREATE TABLE IF NOT EXISTS tenants (
+      id          TEXT PRIMARY KEY,
+      brand       TEXT NOT NULL DEFAULT '',
+      status      TEXT NOT NULL DEFAULT 'Onboarding',
+      uat_date    TEXT,
+      prod_date   TEXT,
+      pos         TEXT,
+      payment     TEXT,
+      menu_source TEXT,
+      kiosk_model TEXT,
+      loyalty     TEXT,
+      fiscal      TEXT,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tenant_links (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+      label     TEXT NOT NULL,
+      url       TEXT NOT NULL,
+      sort      INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS tenant_log (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+      at        TEXT NOT NULL,
+      kind      TEXT NOT NULL DEFAULT 'note',
+      text      TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tenant_check_groups (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+      title     TEXT NOT NULL,
+      sort      INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS tenant_check_items (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      group_id  INTEGER NOT NULL REFERENCES tenant_check_groups(id) ON DELETE CASCADE,
+      title     TEXT NOT NULL,
+      done      INTEGER NOT NULL DEFAULT 0,
+      na        INTEGER NOT NULL DEFAULT 0,
+      due       TEXT,
+      added     INTEGER NOT NULL DEFAULT 0,
+      sort      INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS trend_tickets (
       issue_key          TEXT PRIMARY KEY,
       type               TEXT NOT NULL,

@@ -6,6 +6,7 @@ import ReleasePrReports from './components/ReleasePrReports';
 import AppDrawer from './components/shell/AppDrawer';
 import TabStrip from './components/shell/TabStrip';
 import NotificationBell, { BellItem } from './components/shell/NotificationBell';
+import TenantsApp from './components/tenants/TenantsApp';
 import MonitoringApp from './components/apps/MonitoringApp';
 import ComingSoon from './components/apps/ComingSoon';
 import { APP_BY_ID } from './apps/registry';
@@ -275,6 +276,8 @@ function App() {
         return <Trends active={activeId === 'trends'} />;
       case 'releases':
         return <ReleasePrReports />;
+      case 'tenants':
+        return <TenantsApp />;
       case 'monitoring':
         return <MonitoringApp />;
       default:
