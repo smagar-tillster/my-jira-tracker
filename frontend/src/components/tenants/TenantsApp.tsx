@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { tenantsApi, TenantListRow } from '../../services/api';
+import { tenantsApi, TenantListRow, TenantRefreshStatus } from '../../services/api';
 import TenantDetail from './TenantDetail';
 
 /** Tenants: pick a tenant on the left, see its page on the right. */
@@ -13,13 +13,30 @@ export default function TenantsApp() {
   const [filter, setFilter] = useState<'All' | 'Onboarding' | 'Live'>('All');
   const [tick, setTick] = useState(0);
   const [spin, setSpin] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try { const list = await tenantsApi.list(); setRows(list); setError(null); setId(prev => prev ?? list[0]?.id ?? null); }
     catch (e: any) { setError(e?.response?.status === 404 ? 'The backend does not have the tenant routes yet. Restart the backend.' : e?.response?.data?.error || e?.message || 'Could not load tenants'); }
   }, []);
   useEffect(() => { load(); }, [load]);
-  const refresh = async () => { setSpin(true); await load(); setTick(t => t + 1); setSpin(false); };
+  /** Syncs the local S3 copy with the AWS CLI (your credentials), scans it for changes, then reloads. */
+  const refresh = async () => {
+    if (spin) return;
+    setSpin(true); setError(null);
+    try {
+      let st: TenantRefreshStatus = await tenantsApi.startRefresh(true);
+      while (st.state === 'running') {
+        setProgress(st.phase === 'syncing' ? `Syncing S3 ${st.done ?? 0}/${st.total || '…'}` : 'Scanning changes…');
+        await new Promise(r => setTimeout(r, 1500));
+        st = await tenantsApi.refreshStatus();
+      }
+      if (st.state === 'error') setError(`S3 refresh failed: ${st.error}. If your AWS session expired, run aws sso login and try again.`);
+      else setProgress(st.baseline ? `First scan done (${st.files} files). Changes show from the next refresh.` : `${st.changes ?? 0} change${st.changes === 1 ? '' : 's'} found`);
+    } catch (e: any) { setError(e?.response?.status === 404 ? 'The backend does not have the refresh route yet. Restart the backend.' : e?.response?.data?.error || e?.message || 'Refresh failed'); }
+    await load(); setTick(t => t + 1); setSpin(false);
+    setTimeout(() => setProgress(null), 8000);
+  };
   const shown = rows?.filter(r => (filter === 'All' || (filter === 'Onboarding' ? r.status === 'Onboarding' : r.status === 'In Prod')) && (() => { const n = q.trim().toLowerCase(); return !n || r.id.toLowerCase().includes(n) || (r.brand || '').toLowerCase().includes(n) || r.status.toLowerCase().includes(n); })());
 
   const create = async (e: React.FormEvent) => {
@@ -34,10 +51,11 @@ export default function TenantsApp() {
         <div className="flex items-center justify-between px-2 pb-2">
           <h1 className="text-xl font-semibold text-gray-800">🏢 Tenants</h1>
           <span className="flex gap-1.5">
-            <button onClick={refresh} title="Reload tenant data from its sources" aria-label="Refresh" className={`px-2.5 py-1 rounded-lg text-base bg-gray-100 text-gray-700 hover:bg-gray-200 ${spin ? 'animate-pulse' : ''}`}>↻</button>
+            <button onClick={refresh} title="Sync from S3 and reload" aria-label="Refresh" className={`px-2.5 py-1 rounded-lg text-base bg-gray-100 text-gray-700 hover:bg-gray-200 ${spin ? 'animate-pulse' : ''}`}>↻</button>
             <button onClick={() => setAdding(a => !a)} className="px-3 py-1 rounded-lg text-base bg-gray-100 text-gray-700 hover:bg-gray-200">＋ Add</button>
           </span>
         </div>
+        {progress && <div className="px-1 mb-2 text-sm text-gray-500">{progress}</div>}
         <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search tenants" aria-label="Search tenants" className="w-full mb-3 border border-gray-300 rounded-lg px-3 py-2 text-base" />
         <div className="flex gap-1.5 mb-3 flex-wrap">
           {(['All', 'Onboarding', 'Live'] as const).map(f => (

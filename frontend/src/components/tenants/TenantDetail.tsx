@@ -17,6 +17,7 @@ const styleOf = (g: string) => GROUP_STYLE[g] || GROUP_STYLE.Program;
 
 type FieldDef = { key: keyof TenantSummary; label: string; group: string; kind?: 'date' };
 // POS, payment and menu source will be read from the prod config once the S3 copy is in; until then they are typed in.
+const FACT_KEYS: Partial<Record<keyof TenantSummary, string>> = { pos: 'pos', payment: 'payment', menuSource: 'menuSource', kioskModel: 'kioskModel' };
 const FIELDS: FieldDef[] = [
   { key: 'uatDate', label: 'UAT date', group: 'Timeline', kind: 'date' }, { key: 'prodDate', label: 'PROD date', group: 'Timeline', kind: 'date' },
   { key: 'pos', label: 'POS', group: 'Integrations' }, { key: 'payment', label: 'Payment', group: 'Integrations' }, { key: 'menuSource', label: 'Menu source', group: 'Integrations' },
@@ -46,6 +47,7 @@ export default function TenantDetail({ id, onChanged, refreshKey = 0 }: { id: st
   if (!data) return <div className="text-base text-gray-500 p-4">{error || 'Loading…'}</div>;
   const t = data.tenant;
   const val = (k: keyof TenantSummary) => (k in draft ? draft[k] : t[k]) ?? '';
+  const fact = (k: keyof TenantSummary) => (FACT_KEYS[k] ? data.facts[FACT_KEYS[k]!] : undefined);
   const pct = data.progress.total ? Math.round((data.progress.done / data.progress.total) * 100) : 0;
 
   const save = () => run(async () => {
@@ -88,7 +90,7 @@ export default function TenantDetail({ id, onChanged, refreshKey = 0 }: { id: st
       {error && <div className="mb-3 px-4 py-2 rounded-lg bg-red-50 text-red-700 text-base">{error}</div>}
 
       {data.warnings.length === 0
-        ? <div className="mb-4 flex items-center gap-2 rounded-xl border border-green-200 bg-green-50 px-4 py-2 text-green-900 text-base"><b>✓ Nothing needs attention.</b><span className="text-green-700">S3 drift, offline stores and new stores will show here once connected.</span></div>
+        ? <div className="mb-4 flex items-center gap-2 rounded-xl border border-green-200 bg-green-50 px-4 py-2 text-green-900 text-base"><b>✓ Nothing needs attention.</b><span className="text-green-700">Offline and new stores will show here once New Relic is connected.</span></div>
         : <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-base text-amber-900">
             <b>⚠ Needs attention ({data.warnings.length})</b>
             {data.warnings.map((w, i) => <div key={i} className="mt-1">{w.text}</div>)}
@@ -105,8 +107,9 @@ export default function TenantDetail({ id, onChanged, refreshKey = 0 }: { id: st
             <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
               {FIELDS.map(f => tile(f.group, f.label,
                 editing
-                  ? <input type={f.kind === 'date' ? 'date' : 'text'} value={String(val(f.key))} placeholder="Not set" onChange={e => setDraft({ ...draft, [f.key]: e.target.value === '' ? null : e.target.value })} className="block w-full bg-transparent border-0 border-b border-gray-300 focus:border-blue-600 outline-none text-base font-medium py-0.5" />
-                  : <div className="text-base font-medium text-gray-900 mt-0.5">{t[f.key] || <span className="text-gray-400 font-normal">Not set</span>}</div>, f.key))}
+                  ? <input type={f.kind === 'date' ? 'date' : 'text'} value={String(val(f.key))} placeholder={fact(f.key) ? `${fact(f.key)} (from prod)` : 'Not set'} onChange={e => setDraft({ ...draft, [f.key]: e.target.value === '' ? null : e.target.value })} className="block w-full bg-transparent border-0 border-b border-gray-300 focus:border-blue-600 outline-none text-base font-medium py-0.5" />
+                  : <div className="text-base font-medium text-gray-900 mt-0.5">{t[f.key] || (fact(f.key) ? <>{fact(f.key)} <span className="text-xs font-normal text-teal-700">from prod</span></> : <span className="text-gray-400 font-normal">Not set</span>)}</div>, f.key))}
+              {data.facts.menuVersion && tile('Integrations', 'Menu version', <div className="text-base font-medium text-gray-900 mt-0.5">{data.facts.menuVersion} <span className="text-xs font-normal text-teal-700">from prod</span></div>, 'menuVersion')}
               {data.fields.map(f => {
                 const d = fdraft[f.id] || {};
                 return tile(f.group,
@@ -152,18 +155,27 @@ export default function TenantDetail({ id, onChanged, refreshKey = 0 }: { id: st
               <span className="text-gray-400 text-sm">▾</span>
             </summary>
             <div className="mt-3 space-y-2">
-              {[
-                ['S3 changes', 'What changed in the prod and UAT config folders: deploy.json field by field, other files by what changed.'],
-                ['Releases', 'Releases and config changes for this tenant, newest first.'],
-              ].map(([title, text]) => (
-                <details key={title} className="rounded-xl border border-dashed border-gray-300 px-4 py-2">
-                  <summary className="cursor-pointer flex items-center justify-between list-none text-base font-medium text-gray-800">
-                    <span>{title}</span><span className="text-gray-400 text-sm">▾</span>
-                  </summary>
-                  <p className="text-sm text-gray-500 mt-2">{text}</p>
-                  <p className="text-sm text-gray-400 mt-1">Not connected yet.</p>
-                </details>
-              ))}
+              <details className="rounded-xl border border-gray-200 px-4 py-2" open={data.changes.length > 0}>
+                <summary className="cursor-pointer flex items-center justify-between list-none text-base font-medium text-gray-800">
+                  <span>S3 changes <span className="font-normal text-sm text-gray-500">· {data.changes.length}</span></span><span className="text-gray-400 text-sm">▾</span>
+                </summary>
+                {data.changes.length === 0 && <p className="text-sm text-gray-500 mt-2">No changes recorded yet. Press ↻ in the tenant list to sync from S3; changes show from the second refresh on.</p>}
+                {data.changes.map(c => (
+                  <div key={c.id} className="py-2 border-t border-gray-100 first:border-t-0 mt-2 first:mt-2">
+                    <div className="flex items-center gap-2 flex-wrap text-base">
+                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${c.env === 'prod' ? 'bg-red-100 text-red-800' : c.env === 'uat' ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-700'}`}>{c.scope === 'config' ? `config ${c.env}` : c.env}</span>
+                      <span className="text-gray-900">{c.summary}</span>
+                      <span className="text-sm text-gray-500 ml-auto">{when(c.at)}</span>
+                    </div>
+                    {c.detail?.lines && c.detail.lines.length > 0 && <ul className="mt-1 ml-1 text-sm text-gray-700 list-disc list-inside">{c.detail.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>}
+                  </div>
+                ))}
+              </details>
+              <details className="rounded-xl border border-dashed border-gray-300 px-4 py-2">
+                <summary className="cursor-pointer flex items-center justify-between list-none text-base font-medium text-gray-800"><span>Releases</span><span className="text-gray-400 text-sm">▾</span></summary>
+                <p className="text-sm text-gray-500 mt-2">Releases and config changes for this tenant, newest first.</p>
+                <p className="text-sm text-gray-400 mt-1">Not connected yet.</p>
+              </details>
             </div>
           </details>
         </div>

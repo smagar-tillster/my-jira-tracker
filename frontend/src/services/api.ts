@@ -573,13 +573,20 @@ export interface TenantCheckItem { id: number; groupId: number; title: string; d
 export interface TenantCheckGroup { id: number; title: string; items: TenantCheckItem[] }
 export interface TenantWarning { kind: string; text: string }
 export interface TenantField { id: number; group: string; label: string; value: string | null }
+export interface TenantChange { id: number; at: string; scope: 'deploy' | 'config'; env: string; kind: 'added' | 'changed' | 'removed'; path: string; summary: string; detail: { lines?: string[] } | null }
+export interface TenantRefreshStatus {
+  state: 'idle' | 'running' | 'done' | 'error'; phase?: string; done?: number; total?: number; errors?: string[]; error?: string;
+  baseline?: boolean; changes?: number; files?: number; mirrorExists: boolean; mirrorDir: string;
+}
 export interface TenantDetailData {
-  tenant: TenantSummary; fields: TenantField[]; fieldGroups: string[]; links: { id: number; label: string; url: string }[]; log: { id: number; at: string; kind: 'note' | 'auto'; text: string }[];
+  tenant: TenantSummary; facts: Record<string, string>; changes: TenantChange[]; fields: TenantField[]; fieldGroups: string[]; links: { id: number; label: string; url: string }[]; log: { id: number; at: string; kind: 'note' | 'auto'; text: string }[];
   checklist: TenantCheckGroup[]; progress: { done: number; total: number; notApplicable: number }; warnings: TenantWarning[]; statuses: string[];
 }
 
 const tn = (id: string) => `/tenants/${encodeURIComponent(id)}`;
 export const tenantsApi = {
+  refreshStatus: async (): Promise<TenantRefreshStatus> => (await apiClient.get('/tenants-refresh/status')).data.data,
+  startRefresh: async (sync = true): Promise<TenantRefreshStatus> => (await apiClient.post('/tenants-refresh', { sync })).data.data,
   list: async (): Promise<TenantListRow[]> => (await apiClient.get('/tenants')).data.data,
   detail: async (id: string): Promise<TenantDetailData> => (await apiClient.get(tn(id))).data.data,
   create: async (body: { id: string; brand?: string; status?: string }): Promise<{ id: string }> => (await apiClient.post('/tenants', body)).data.data,
