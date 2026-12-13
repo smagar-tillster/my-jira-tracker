@@ -37,8 +37,8 @@ export const listReports = () => { try { return fs.readdirSync(JSON_DIR).filter(
 // First matching type wins per component; a release counts once in every type its components touch. Override in config.json "releaseTypes"
 // ({ "software": ["regex", ...], "config": [...], "content": [...] }); anything unmatched is "other".
 const DEFAULT_RELEASE_TYPES = {
-  software: ['^(FE|SW|WS|DS|MS)$', 'service', 'client', 'loyalty', '^SW Override', 'nginx', 'portal admin', 'mobilem8', '^LMI$', 'kiosk publisher', 'new relic'],
-  config: ['config\\.json', '\\.properties', 'tenant-config', 'configuration', 'jaws', 'desired state', 'languageinfo', 'metadata\\.json', 'profanity'],
+  software: ['^(FE|SW|WS|DS|MS)$', 'service', 'client', 'loyalty', '^SW Override', 'nginx', 'portal admin', 'mobilem8', 'kiosk publisher', 'new relic'],
+  config: ['config\\.json', '\\.properties', 'tenant-config', 'configuration', 'jaws', '^LMI$', 'desired state', 'languageinfo', 'metadata\\.json', 'profanity'],
   content: ['^menu', '^tce', 'skumap', 'translation', 'image', 'banner', 'coupon', 'attract', '^occ', 'receipt', 'nutrition', 'screensaver', 'media', 'assets', 'style override', 'locale'],
 };
 const releaseRules = () => Object.entries({ ...DEFAULT_RELEASE_TYPES, ...(cfg().releaseTypes || {}) }).map(([name, pats]) => ({ name, res: pats.map((p) => new RegExp(p, 'i')) }));

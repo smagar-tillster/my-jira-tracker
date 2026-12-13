@@ -340,8 +340,14 @@ const SprintTicketsTrend: React.FC = () => {
   }, [running, load]);
 
   const refresh = async () => {
-    try { await trendsApi.refresh(); await load(); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not start a read'); }
+    const before = data?.status.lastSyncAt ?? null;
+    try {
+      const st = await trendsApi.refresh();
+      await load();
+      // started but already over with nothing new stored and no error recorded: say so instead of looking like nothing happened
+      if (!st.running && st.lastStatus !== 'failed' && st.lastSyncAt === before) setError('The read from Jira ended without updating anything and recorded no error. Check the backend console, then press Refresh again.');
+    }
+    catch (e) { setError(e instanceof Error ? `Could not start the read from Jira: ${e.message}` : 'Could not start the read from Jira'); }
   };
   const toggle = (id: string) => setHidden(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const changeGroup = (g: TrendGroup) => { setHidden(new Set()); setGroup(g); };
