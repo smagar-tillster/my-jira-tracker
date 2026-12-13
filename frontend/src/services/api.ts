@@ -607,3 +607,43 @@ export const tenantsApi = {
   deleteItem: async (id: string, iid: number) => (await apiClient.delete(`${tn(id)}/checklist/items/${iid}`)).data.data,
   resetChecklist: async (id: string) => (await apiClient.post(`${tn(id)}/checklist/reset`)).data.data,
 };
+
+// ── Changes tab (repo builds and S3 changes over a date range) ──
+export interface ChangeRelease { key: string; url: string; title: string; date: string; env: string; status: string; released: boolean; tenants: string[] }
+export interface RepoCommit { sha: string; at: string; author: string; subject: string; keys: string[]; tenants: string[] }
+export interface BuildTicket { key: string; url: string; title: string; what: string; changes: string[]; moreChanges: number; type: 'Fix' | 'Feature' | 'Improvement' | 'Other'; tenants: string[]; commits: { sha: string; subject: string; author: string }[]; releases: ChangeRelease[] }
+export interface BuildSummary { headline: string; highlights: string[]; more: number; counts: Record<string, number> }
+export interface RepoBuild {
+  tickets: BuildTicket[]; other: { sha: string; subject: string; author: string }[]; summary: BuildSummary;
+  repo: string; tag: string; prev: string | null; at: string; day: string; commits: RepoCommit[]; commitCount: number;
+  buildOnly: boolean; truncated: boolean; tenants: string[]; keys: string[]; note: string | null; releases: ChangeRelease[];
+}
+export interface S3ChangeItem { id: number; env: string; day: string; at: string; kind: string; summary: string; path: string; lines: string[] }
+export interface S3TenantChanges { tenant: string; envs: string[]; count: number; groups: Record<string, S3ChangeItem[]>; releases: ChangeRelease[] }
+export interface ChangesReport { from: string; to: string; s3: S3TenantChanges[]; categories: string[]; tenants: string[]; envs: string[] }
+export interface ChangesStatus {
+  state: 'idle' | 'running' | 'done' | 'error'; phase?: string; startedAt?: string; finishedAt?: string; repoErrors?: string[];
+  authError?: boolean; error?: string; detail?: string; baseline?: boolean; changes?: number; s3Errors?: string[];
+  s3?: { state: string; phase?: string; done?: number; total?: number };
+}
+export interface RepoPr {
+  id: string; repo: string; number: number; url: string; title: string; day: string; mergedAt: string | null; tenants: string[]; risk: string | null;
+  description: string; meaning: string; files: { count: number; add: number; del: number; top: string[] };
+  tickets: { key: string; url: string; title: string }[]; commits: string[]; builds: string[];
+}
+export interface RepoSummaryChange { what: string; prs: number[]; tickets: string[]; tenants: string[] }
+export interface RepoSummary { overview: string; repos: { repo: string; summary: string; risks: string; changes: RepoSummaryChange[] }[]; cached?: boolean; model?: string; at?: string }
+export interface RepoBuildsReport { from: string; to: string; repos: RepoBuild[]; prs: RepoPr[]; missingDays: string[]; repoCount: number }
+export const changesApi = {
+  repos: async (from: string, to: string): Promise<RepoBuildsReport> => (await apiClient.get('/changes/repos', { params: { from, to } })).data.data,
+  fetchRepos: async (): Promise<{ errors: string[] }> => (await apiClient.post('/changes/repos/fetch', {}, { timeout: 300000 })).data.data,
+  repoSummary: async (from: string, to: string): Promise<RepoSummary | null> => (await apiClient.get('/changes/repos/summary', { params: { from, to } })).data.data,
+  writeRepoSummary: async (from: string, to: string, force = false): Promise<RepoSummary> => {
+    try { return (await apiClient.post('/changes/repos/summary', { from, to, force }, { timeout: 300000 })).data.data; }
+    catch (e) { throw new Error(apiMessage(e, 'Could not write the summary')); }
+  },
+  report: async (f: { from?: string; to?: string; tenants?: string[]; envs?: string[] }): Promise<ChangesReport> =>
+    (await apiClient.get('/changes', { params: { from: f.from || undefined, to: f.to || undefined, tenant: csv(f.tenants), env: csv(f.envs) } })).data.data,
+  status: async (): Promise<ChangesStatus> => (await apiClient.get('/changes/status')).data.data,
+  refresh: async (): Promise<ChangesStatus> => (await apiClient.post('/changes/refresh', {})).data.data,
+};

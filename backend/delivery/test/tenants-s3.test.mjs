@@ -109,3 +109,10 @@ test('refresh job: an AWS failure for every folder is reported as an error, not 
   assert.equal(sync.status().state, 'error');
   assert.match(sync.status().error, /token expired/);
 });
+
+test('retryIo: tries again on a disk I/O error, gives up on others', async () => {
+  let n = 0;
+  assert.equal(await sync.retryIo(() => { n += 1; if (n < 3) throw new Error('disk I/O error'); return 'ok'; }, 4, 1), 'ok');
+  assert.equal(n, 3);
+  await assert.rejects(() => sync.retryIo(() => { throw new Error('syntax'); }, 4, 1), /syntax/);
+});

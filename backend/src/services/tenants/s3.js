@@ -26,7 +26,7 @@ const sha = (file) => crypto.createHash('sha1').update(fs.readFileSync(file)).di
 /** Every tracked file in the mirror: [{ path, tenant, scope, env, hash, size, abs }]. */
 export const scanMirror = (root) => {
   const out = [];
-  const add = (abs, tenant, scope, env, base) => out.push({ abs, path: path.relative(root, abs).split(path.sep).join('/'), tenant, scope, env, size: fs.statSync(abs).size, hash: sha(abs), base });
+  const add = (abs, tenant, scope, env, base) => out.push({ abs, path: path.relative(root, abs).split(path.sep).join('/'), tenant, scope, env, size: fs.statSync(abs).size, mtime: fs.statSync(abs).mtime.toISOString(), hash: sha(abs), base });
   let top = [];
   try { top = fs.readdirSync(root, { withFileTypes: true }); } catch { return out; }
   for (const t of top) {
@@ -78,7 +78,7 @@ export const recordChanges = (files, { now = isoNow() } = {}) => {
   const oldDeploy = new Map(db.prepare('SELECT path, body FROM s3_deploy').all().map((r) => [r.path, JSON.parse(r.body)]));
   const insert = db.prepare('INSERT INTO tenant_changes (tenant, at, scope, env, kind, path, summary, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   let count = 0;
-  const note = (f, kind, summary, detail) => { insert.run(f.tenant, now, f.scope, f.env, kind, f.path, summary, detail ? JSON.stringify(detail) : null); count += 1; };
+  const note = (f, kind, summary, detail) => { insert.run(f.tenant, f.mtime && kind !== 'removed' ? f.mtime : now, f.scope, f.env, kind, f.path, summary, detail ? JSON.stringify(detail) : null); count += 1; };
 
   db.transaction(() => {
     const seen = new Set();
@@ -99,12 +99,17 @@ export const recordChanges = (files, { now = isoNow() } = {}) => {
       const row = db.prepare('SELECT tenant, scope, env FROM s3_files WHERE path = ?').get(p);
       note({ ...row, path: p }, 'removed', `${p.split('/').slice(row.scope === 'deploy' ? 2 : 5).join('/')} removed`);
     }
-    db.prepare('DELETE FROM s3_files').run();
-    const put = db.prepare('INSERT INTO s3_files (path, tenant, scope, env, hash, size) VALUES (?, ?, ?, ?, ?, ?)');
-    for (const f of files) put.run(f.path, f.tenant, f.scope, f.env, f.hash, f.size);
-    db.prepare('DELETE FROM s3_deploy').run();
-    const putBody = db.prepare('INSERT INTO s3_deploy (path, body) VALUES (?, ?)');
-    for (const f of files) if (fileName(f.path) === 'deploy.json') { const d = readJson(f.abs); if (d) putBody.run(f.path, JSON.stringify(d)); }
+    // write only what differs from the stored list: thousands of rewritten rows in one transaction was what failed with "disk I/O error" on a synced folder
+    const put = db.prepare('INSERT INTO s3_files (path, tenant, scope, env, hash, size) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET tenant = excluded.tenant, scope = excluded.scope, env = excluded.env, hash = excluded.hash, size = excluded.size');
+    const putBody = db.prepare('INSERT OR REPLACE INTO s3_deploy (path, body) VALUES (?, ?)');
+    for (const f of files) {
+      const old = prev.get(f.path);
+      if (!old || old.hash !== f.hash) put.run(f.path, f.tenant, f.scope, f.env, f.hash, f.size);
+      if (fileName(f.path) === 'deploy.json' && (!old || old.hash !== f.hash || !oldDeploy.has(f.path))) { const d = readJson(f.abs); if (d) putBody.run(f.path, JSON.stringify(d)); }
+    }
+    const gone = [...prev.keys()].filter((p) => !seen.has(p));
+    const del = db.prepare('DELETE FROM s3_files WHERE path = ?'); const delBody = db.prepare('DELETE FROM s3_deploy WHERE path = ?');
+    for (const p of gone) { del.run(p); delBody.run(p); }
   })();
   return { baseline, changes: count, files: files.length };
 };
@@ -148,4 +153,22 @@ export const uatProdDrift = (root, tenant) => {
   const a = readJson(path.join(root, tenant, 'uat', 'deploy.json'));
   const b = readJson(path.join(root, tenant, 'prod', 'deploy.json'));
   return a && b ? diffDeploy(b, a) : [];
+};
+
+/** What a changed file is: software (deploy.json), menu, assets, content (docs/translations), promos, loyalty, or config. */
+export const categoryOf = (c) => {
+  if (c.scope === 'config') return 'config';
+  const p = c.path.slice(c.path.indexOf(`/${c.env}/`) + c.env.length + 2);
+  if (p === 'deploy.json') return 'software';
+  const top = p.split('/')[0];
+  return ({ menu: 'menu', media: 'assets', docs: 'content', promos: 'promos', loyalty: 'loyalty' })[top] || 'config';
+};
+
+/** Change rows (UAT and PROD only) between two local days, each with its category. */
+export const changesBetween = ({ from, to, envs = [], tenants = [] }) => {
+  const day = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const rows = getDb().prepare('SELECT id, tenant, at, scope, env, kind, path, summary, detail FROM tenant_changes ORDER BY at DESC, id DESC').all();
+  return rows.filter((r) => day(r.at) >= from && day(r.at) <= to && r.env !== 'dev'
+    && (!envs.length || envs.includes(r.env.toUpperCase())) && (!tenants.length || tenants.includes(r.tenant)))
+    .map((r) => ({ ...r, day: day(r.at), category: categoryOf(r), detail: r.detail ? JSON.parse(r.detail) : null }));
 };

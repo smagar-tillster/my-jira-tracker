@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { classifyComponent, buildReleaseSummary, filterByType } = await import('../../../frontend/src/components/delivery/releaseSummary.ts');
+const { classifyComponent, buildReleaseSummary, filterByType, buildInsights } = await import('../../../frontend/src/components/delivery/releaseSummary.ts');
 
 const group = (n) => { const k = classifyComponent(n); return k.kind === 'software' ? 'software' : k.group; };
 
@@ -63,4 +63,22 @@ test('the Type filter keeps only components of the chosen types and drops releas
   const content = filterByType(rows, ['Menu', 'Assets']);
   assert.deepEqual(content.map(r => [r.id, r.components.map(c => c.name)]), [[1, ['Menu']], [2, ['Banner']]]);
   assert.equal(filterByType(rows, ['Configs']).length, 0);
+});
+
+test('insights: totals, widest software rollout, what shipped by kind, and what needs attention', () => {
+  const r = (tenant, env, released, comps, tickets, key = `NGK-${tenant}`) => ({ tenant, date: '2026-12-11', env, released, key, url: null, components: comps, tickets, notReady: 0 });
+  const rows = [
+    r('BK-US', 'PROD', true, [{ name: 'FE', version: '1.298' }, { name: 'Menu', version: '' }], [{ key: 'NGK-1', summary: 'Fix back button', component: 'FE' }]),
+    r('PLK-US', 'PROD', false, [{ name: 'FE', version: '1.298' }], [{ key: 'NGK-1', summary: 'Fix back button', component: 'FE' }, { key: 'NGK-2', summary: 'New banner', component: 'media/layout/images' }]),
+    { ...r('KFC-GT', 'UAT/LAB', true, [{ name: 'tenant-config.json', version: '' }], []), key: null },
+  ];
+  const i = buildInsights(rows);
+  assert.deepEqual(i.totals, { releases: 3, tenants: 3, prod: 2, uat: 1, released: 2, pending: 1, tickets: 4 });
+  assert.equal(i.software[0].name, 'FE'); assert.deepEqual(i.software[0].tenants, ['BK-US', 'PLK-US']);
+  assert.deepEqual(i.shipped.map((g) => g.type), ['Software', 'Assets']);
+  assert.deepEqual(i.shipped[0].items[0].tenants, ['BK-US', 'PLK-US']);     // one ticket in two releases is one line
+  assert.ok(i.attention.some((a) => /PLK-US.*not released yet/.test(a.text)));
+  assert.ok(i.attention.some((a) => /KFC-GT.*no release ticket/.test(a.text)));
+  assert.ok(i.highlights[0].startsWith('3 releases for 3 tenants'));
+  assert.deepEqual(buildInsights([]).totals.releases, 0);
 });

@@ -3,9 +3,9 @@ import { deliveryApi, DeliveryMeta, RefreshJob, generateBusy, reviewsApi } from 
 import PrReviews from './PrReviews';
 import { SUBTAB_KEY } from './delivery/useCodeReview';
 import ReleasedTab from './delivery/ReleasedTab';
+import ChangesTab from './delivery/ChangesTab';
 import ToReleaseTab from './delivery/ToReleaseTab';
-import MergedPrsTab from './delivery/MergedPrsTab';
-import OpenPrsTab from './delivery/OpenPrsTab';
+import PrsTab from './delivery/PrsTab';
 import { RefreshContext } from './delivery/RefreshContext';
 
 /** Time of day when it is today, with the date when it is older. */
@@ -16,11 +16,11 @@ const runTime = (iso: string) => {
 };
 
 
-type SubTab = 'released' | 'toRelease' | 'prs' | 'open' | 'reviews';
+type SubTab = 'released' | 'toRelease' | 'prs' | 'changes' | 'reviews';
 
 // The notification bell asks for the PR Reviews pill by leaving a note here; it is read once.
 const takeRequestedTab = (): SubTab | null => {
-  try { const v = sessionStorage.getItem(SUBTAB_KEY); sessionStorage.removeItem(SUBTAB_KEY); return v === 'reviews' ? 'reviews' : null; } catch { return null; }
+  try { const v = sessionStorage.getItem(SUBTAB_KEY); sessionStorage.removeItem(SUBTAB_KEY); return v === 'reviews' || v === 'changes' ? v : null; } catch { return null; }
 };
 
 /** Release & PRs: live data (no stored reports). "Run latest report" re-reads Jira and GitHub on demand; nothing is scheduled. */
@@ -136,15 +136,16 @@ export default function ReleasePrReports() {
     }
   };
 
-  useEffect(() => { if (tab === 'reviews') setReviewsSeen(true); }, [tab]);
+  const [changesSeen, setChangesSeen] = useState(false); // once opened, Changes stays mounted so a Refresh keeps being followed (and announced) while you look at other tabs
+  useEffect(() => { if (tab === 'reviews') setReviewsSeen(true); if (tab === 'changes') setChangesSeen(true); }, [tab]);
 
   const running = job?.state === 'running';
   const prsAt = meta?.prsGeneratedAt || meta?.generatedAt || null;
   const tabs: { id: SubTab; label: string; count?: number }[] = [
     { id: 'released', label: '🚀 Released' },
     { id: 'toRelease', label: '⏰ To Release Today', count: meta?.counts.toRelease },
-    { id: 'prs', label: '🔀 Merged PRs', count: meta?.counts.prsToday },
-    { id: 'open', label: '📬 Open PRs', count: meta?.counts.openPrs },
+    { id: 'prs', label: '🔀 PRs', count: meta?.counts.openPrs },
+    { id: 'changes', label: '🔄 S3 Changes' },
     { id: 'reviews', label: '📝 PR Reviews', count: reviewDrafts },
   ];
 
@@ -159,7 +160,7 @@ export default function ReleasePrReports() {
             {t.id === 'reviews' && busyReviews > 0 && <span title="Code reviews waiting or running" className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">⏳ {busyReviews}</span>}
           </button>
         ))}
-        {tab !== 'reviews' && <div className="ml-auto flex flex-col items-end gap-0.5 whitespace-nowrap">
+        <div aria-hidden={tab === 'reviews' || tab === 'changes'} className={`ml-auto flex flex-col items-end gap-0.5 whitespace-nowrap ${tab === 'reviews' || tab === 'changes' ? 'invisible' : ''}`}>
           <button onClick={refresh} disabled={running}
             title="Re-reads Jira and GitHub and rebuilds the data on these tabs, then moves the 'since last run' marker for merged PRs."
             className="px-3 py-1.5 bg-blue-500 text-white rounded-lg text-sm hover:bg-blue-600 disabled:opacity-60 disabled:cursor-not-allowed">
@@ -170,10 +171,10 @@ export default function ReleasePrReports() {
               Last run {runTime(meta.generatedAt)}{meta.timing && <> ({Math.round(meta.timing.totalSec)}s)</>}
             </span>
           )}
-        </div>}
+        </div>
       </div>
 
-      {tab !== 'reviews' && job && job.state === 'failed' && (
+      {tab !== 'reviews' && tab !== 'changes' && job && job.state === 'failed' && (
         <div className="px-4 py-2 text-sm border-b flex items-start gap-3 bg-red-50 text-red-800 border-red-200">
           <span className="font-medium">{job.kind === 'prs' ? 'Fetching PRs failed.' : job.kind === 'releases' ? 'Refreshing releases failed.' : 'The report run failed.'}</span>
           {job.log.length > 0 && (
@@ -182,7 +183,7 @@ export default function ReleasePrReports() {
           <button onClick={() => setJob(null)} className="ml-auto text-gray-500 hover:text-gray-700">✕</button>
         </div>
       )}
-      {tab !== 'reviews' && error && !meta && <div className="m-4 px-3 py-2 text-sm bg-red-50 text-red-700 border border-red-200 rounded">❌ {error} — click “Run latest report” to build it now.</div>}
+      {tab !== 'reviews' && tab !== 'changes' && error && !meta && <div className="m-4 px-3 py-2 text-sm bg-red-50 text-red-700 border border-red-200 rounded">❌ {error} — click “Run latest report” to build it now.</div>}
 
       {/* A finished run or review shows as a small pill at the top and goes away by itself after 5 seconds */}
       {((job && job.state !== 'idle' && job.state !== 'running' && job.state !== 'failed') || readyToasts.length > 0) && (
@@ -204,8 +205,8 @@ export default function ReleasePrReports() {
       <div className="flex-1 overflow-hidden">
         {meta && tab === 'released' && <ReleasedTab meta={meta} refreshKey={refreshKey} />}
         {meta && tab === 'toRelease' && <ToReleaseTab meta={meta} refreshKey={refreshKey} />}
-        {meta && tab === 'prs' && <MergedPrsTab meta={meta} refreshKey={refreshKey} />}
-        {meta && tab === 'open' && <OpenPrsTab meta={meta} refreshKey={refreshKey} />}
+        {meta && tab === 'prs' && <PrsTab meta={meta} refreshKey={refreshKey} />}
+        {(tab === 'changes' || changesSeen) && <div className={tab === 'changes' ? 'h-full' : 'hidden'}><ChangesTab knownTenants={meta?.tenants || []} /></div>}
         {(tab === 'reviews' || reviewsSeen) && <div className={tab === 'reviews' ? 'h-full' : 'hidden'}><PrReviews /></div>}
       </div>
     </div>

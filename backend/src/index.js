@@ -10,6 +10,7 @@ import quickRouter from './routes/quick.js';
 import jiraIconRouter from './routes/jiraIcon.js';
 import trendsRouter from './routes/trends.js';
 import tenantsRouter from './routes/tenants.js';
+import changesRouter from './routes/changes.js';
 import { quickService } from './services/quick/service.js';
 import { createDailySchedule } from './services/dailySchedule.js';
 import { runScheduledReport } from './routes/delivery.js';
@@ -47,6 +48,7 @@ app.use('/api', quickRouter);
 app.use('/api', jiraIconRouter);
 app.use('/api', trendsRouter);
 app.use('/api', tenantsRouter);
+app.use('/api', changesRouter);
 
 // Error handling middleware
 app.use((err, req, res, next) => {

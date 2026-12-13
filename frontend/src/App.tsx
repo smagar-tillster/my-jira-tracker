@@ -92,6 +92,8 @@ function App() {
   }, []);
 
   // Bell: a scheduled job put a new report in a reports folder. It clears once that report is shown. Quiet on failure.
+  const [changesNote, setChangesNote] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { const on = (e: Event) => setChangesNote((e as CustomEvent).detail); window.addEventListener('changes-done', on); return () => window.removeEventListener('changes-done', on); }, []);
   const [newReports, setNewReports] = useState<{ id: string; label: string }[]>([]);
   useEffect(() => {
     let alive = true;
@@ -120,6 +122,10 @@ function App() {
       : []),
     ...(reviewDrafts > 0
       ? [{ id: 'review-drafts', icon: '📝', text: `${reviewDrafts} PR review draft${reviewDrafts === 1 ? '' : 's'} ready`, detail: 'Read them and post from PR Reviews', onClick: () => { try { sessionStorage.setItem('mytracker.releases.subtab', 'reviews'); } catch { /* the page just opens on its default tab */ } openApp('releases'); window.dispatchEvent(new Event('releases-subtab')); } }]
+      : []),
+    ...(changesNote
+      ? [{ id: 'changes-done', icon: changesNote.ok ? '🔄' : '⚠️', text: changesNote.ok ? 'Changes refreshed' : 'Changes refresh failed', detail: changesNote.text,
+          onClick: () => { setChangesNote(null); try { sessionStorage.setItem('mytracker.releases.subtab', 'changes'); } catch { /* opens on its default tab */ } openApp('releases'); window.dispatchEvent(new Event('releases-subtab')); } }]
       : []),
     ...newReports.map(r => ({
       id: `report-${r.id}`, icon: '🗂️', text: `New report: ${r.label}`, detail: 'A scheduled job just updated it',

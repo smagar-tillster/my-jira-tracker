@@ -25,6 +25,16 @@ export const syncArgs = (prefix, dir) => [
   ...INCLUDE.flatMap((i) => ['--include', i]), '--exclude', '*credential*', '--exclude', '*secret*',
 ];
 
+/** Runs `fn`, trying again a few times when SQLite reports a disk I/O error. */
+export const retryIo = async (fn, tries = 4, waitMs = 1500) => {
+  for (let i = 1; ; i += 1) {
+    try { return fn(); } catch (e) {
+      if (i >= tries || !/disk I\/O error|SQLITE_IOERR|database is locked|SQLITE_BUSY/i.test(`${e.code || ''} ${e.message}`)) throw e;
+      await new Promise((r) => setTimeout(r, waitMs * i));
+    }
+  }
+};
+
 let job = { state: 'idle' };
 export const status = () => ({ ...job, mirrorDir: MIRROR_DIR, mirrorExists: fs.existsSync(MIRROR_DIR) });
 
@@ -52,8 +62,9 @@ export const startRefresh = ({ sync = true, runAws = defaultRunAws, mirrorDir = 
       }
       mine.phase = 'scanning';
       const files = scanMirror(mirrorDir);
-      const result = recordChanges(files);
-      storeFacts(mirrorDir, [...new Set(files.map((f) => f.tenant))]);
+      // a synced folder (OneDrive) can briefly lock the database file: try the writes again before giving up
+      const result = await retryIo(() => recordChanges(files));
+      await retryIo(() => storeFacts(mirrorDir, [...new Set(files.map((f) => f.tenant))]));
       Object.assign(mine, { state: 'done', phase: 'done', finishedAt: new Date().toISOString(), baseline: result.baseline, changes: result.changes, files: result.files });
     } catch (e) {
       Object.assign(mine, { state: 'error', finishedAt: new Date().toISOString(), error: e.message });
