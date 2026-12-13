@@ -126,6 +126,41 @@ export function initDb() {
       sort      INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS s3_files (
+      path   TEXT PRIMARY KEY,
+      tenant TEXT NOT NULL,
+      scope  TEXT NOT NULL,
+      env    TEXT NOT NULL,
+      hash   TEXT NOT NULL,
+      size   INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_s3_files_tenant ON s3_files(tenant);
+
+    CREATE TABLE IF NOT EXISTS s3_deploy (
+      path TEXT PRIMARY KEY,
+      body TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tenant_changes (
+      id      INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant  TEXT NOT NULL,
+      at      TEXT NOT NULL,
+      scope   TEXT NOT NULL,
+      env     TEXT NOT NULL,
+      kind    TEXT NOT NULL,
+      path    TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      detail  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_tenant_changes_tenant ON tenant_changes(tenant, at);
+
+    CREATE TABLE IF NOT EXISTS tenant_facts (
+      tenant TEXT NOT NULL,
+      key    TEXT NOT NULL,
+      value  TEXT,
+      PRIMARY KEY (tenant, key)
+    );
+
     CREATE TABLE IF NOT EXISTS tenant_log (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,
       tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

@@ -1,9 +1,10 @@
 import express from 'express';
 import * as service from '../services/tenants/service.js';
 import { sameMachineOnly } from './reviews.js';
+import * as s3 from '../services/tenants/s3sync.js';
 
 // Tenant pages: summary, onboarding checklist, links and log. Reads are open to the app; every write is from the Mac running it.
-export const createTenantsRouter = ({ svc = service } = {}) => {
+export const createTenantsRouter = ({ svc = service, sync = s3 } = {}) => {
   const router = express.Router();
   const num = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : 0; };
 
@@ -20,6 +21,9 @@ export const createTenantsRouter = ({ svc = service } = {}) => {
   };
 
   router.get('/tenants', h(() => svc.list()));
+  // Refresh from S3 (sync the local copy with the AWS CLI, then scan it); runs in the background, poll the status.
+  router.get('/tenants-refresh/status', h(() => sync.status()));
+  router.post('/tenants-refresh', sameMachineOnly, h((req) => sync.startRefresh({ sync: req.body?.sync !== false }), 202));
   router.post('/tenants', sameMachineOnly, h((req) => ({ id: svc.create(req.body || {}) }), 201));
   router.get('/tenants/:id', h((req) => svc.detail(req.params.id)));
   router.patch('/tenants/:id', sameMachineOnly, h((req) => { svc.update(req.params.id, req.body || {}); return svc.detail(req.params.id); }));

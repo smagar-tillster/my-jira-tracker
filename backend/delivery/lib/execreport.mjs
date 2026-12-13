@@ -37,8 +37,8 @@ export const listReports = () => { try { return fs.readdirSync(JSON_DIR).filter(
 // First matching type wins per component; a release counts once in every type its components touch. Override in config.json "releaseTypes"
 // ({ "software": ["regex", ...], "config": [...], "content": [...] }); anything unmatched is "other".
 const DEFAULT_RELEASE_TYPES = {
-  software: ['^(FE|SW|WS|DS|MS)$', 'service', 'client', 'loyalty', '^SW Override', 'nginx', 'portal admin', 'mobilem8', '^LMI$', 'kiosk publisher', 'new relic'],
-  config: ['config\\.json', '\\.properties', 'tenant-config', 'configuration', 'jaws', 'desired state', 'languageinfo', 'metadata\\.json', 'profanity'],
+  software: ['^(FE|SW|WS|DS|MS)$', 'service', 'client', 'loyalty', '^SW Override', 'nginx', 'portal admin', 'mobilem8', 'kiosk publisher', 'new relic'],
+  config: ['config\\.json', '\\.properties', 'tenant-config', 'configuration', 'jaws', '^LMI$', 'desired state', 'languageinfo', 'metadata\\.json', 'profanity'],
   content: ['^menu', '^tce', 'skumap', 'translation', 'image', 'banner', 'coupon', 'attract', '^occ', 'receipt', 'nutrition', 'screensaver', 'media', 'assets', 'style override', 'locale'],
 };
 const releaseRules = () => Object.entries({ ...DEFAULT_RELEASE_TYPES, ...(cfg().releaseTypes || {}) }).map(([name, pats]) => ({ name, res: pats.map((p) => new RegExp(p, 'i')) }));
@@ -65,11 +65,10 @@ const fetchCompletedIn = async (sprint, conf, from, to) => {
 };
 
 /** Open tickets in the active sprint(s): waiting/blocked by how many sprints they have sat in, and old-ticket clean-up candidates. */
-const fetchCleanup = async (T) => {
-  const prefix = String(cfg().sprintPrefix || '').toLowerCase();
-  // slim read: only the fields the counts need (status, type, sprints, updated)
-  const raw = await search(`project = ${PROJECT} AND sprint in openSprints() AND statusCategory != Done AND issuetype not in (Release, "Content Change Request", "Coupon Change Request", Sub-task)`, ['status', 'issuetype', 'updated', FIELDS.sprint]);
-  const ts = raw.map(mapIssue).filter((t) => t.sprints.some((s) => s.state !== 'closed' && s.name.toLowerCase().startsWith(prefix)));
+const fetchCleanup = async (sprint, T) => {
+  // this sprint only (exact id); slim read: just the fields the counts need (status, type, sprints, updated)
+  const raw = await search(`project = ${PROJECT} AND sprint = ${sprint.id} AND statusCategory != Done AND issuetype not in (Release, "Content Change Request", "Coupon Change Request", Sub-task)`, ['status', 'issuetype', 'updated', FIELDS.sprint]);
+  const ts = raw.map(mapIssue);
   const isWait = (t) => /blocked|waiting|clarification/i.test(t.status);
   const wait = ts.filter(isWait);
   const inQa = (t) => ['ready for qa', 'in qa'].includes(t.status.toLowerCase());
@@ -82,36 +81,29 @@ const fetchCleanup = async (T) => {
   };
 };
 
-/** How many issues match a JQL, without reading them: Jira's approximate-count; if that is unavailable, count key-only pages. */
-const countJql = async (jql) => {
-  try { const r = await jira('POST', '/search/approximate-count', { jql }); if (Number.isFinite(r.count)) return r.count; } catch { /* fall back below */ }
-  return (await search(jql, ['summary'])).length;
-};
-
 /**
- * Defects in the window, kept light: read only the defects CREATED in the window (a page or so, 7 fields), then plain counts for resolved
- * and open, and open per top-3 tenant. Themes come from the title / labels rules and the component; no history is read.
+ * Defects in THIS sprint only (one search, no counts, no history). Done = Done or Ready for QA / In QA; open = the rest. "New" = created
+ * inside the period. Themes come from the title / labels rules and the component.
  */
-const defectsIn = async ({ from, to, T }) => {
-  const nextDay = addDays(to, 1);
-  const raw = await search(`project = ${PROJECT} AND issuetype = Defect AND created >= "${from}" AND created < "${nextDay}" ORDER BY created DESC`, ['summary', 'status', 'created', 'components', 'labels', FIELDS.client]);
+const defectsIn = async ({ sprint, from, to }) => {
+  // same rule as the tickets: open defects count; Ready for QA / In QA / Done ones only if worked in the sprint (a status change, resolution
+  // or creation since it started), so defects that merely rolled over already at Ready for QA or above are old and left out
+  const start = sprint.start || from;
+  const worked = `(NOT (status in ("Ready for QA", "In QA") OR statusCategory = Done) OR status CHANGED DURING ("${start}", "${addDays(to, 1)}") OR resolved >= "${start}" OR created >= "${start}")`;
+  const raw = await search(`project = ${PROJECT} AND issuetype = Defect AND sprint = ${sprint.id} AND ${worked} ORDER BY created DESC`, ['summary', 'status', 'created', 'components', 'labels', FIELDS.client]);
   const cats = loadCategories();
-  const inWin = raw.map(mapIssue).map((t) => ({ key: t.key, tenant: t.clients[0] || '(no client)', category: categorize(t, cats), component: t.components[0] || '(none)' }));
+  const list = raw.map(mapIssue).map((t) => ({
+    key: t.key, tenant: t.clients[0] || '(no client)', category: categorize(t, cats), component: t.components[0] || '(none)',
+    done: t.statusCategory === 'Done' || ['Ready for QA', 'In QA'].includes(t.status), isNew: t.created >= from && t.created <= to,
+  }));
   const by = new Map();
-  for (const d of inWin) { if (!by.has(d.tenant)) by.set(d.tenant, []); by.get(d.tenant).push(d); }
-  const tenants = [...by].map(([name, list]) => {
-    const cc = Object.entries(list.reduce((m, d) => { m[d.category] = (m[d.category] || 0) + 1; return m; }, {})).sort((x, y) => y[1] - x[1]);
-    const comps = Object.entries(list.reduce((m, d) => { m[d.component] = (m[d.component] || 0) + 1; return m; }, {})).filter(([c]) => c !== '(none)').sort((x, y) => y[1] - x[1]);
-    return { name, new: list.length, open: null, mainly: `${cc.slice(0, 2).map(([c, n]) => `${c} (${n})`).join(', ')}${comps[0] ? `; mostly ${comps[0][0]}` : ''}`, keys: list.slice(0, 3).map((d) => d.key) };
-  }).sort((x, y) => y.new - x.new);
-  const top3 = tenants.filter((t) => t.name !== '(no client)').slice(0, 3);
-  const [resolved, open, ...openTop] = await Promise.all([
-    countJql(`project = ${PROJECT} AND issuetype = Defect AND resolved >= "${from}" AND resolved < "${nextDay}"`),
-    countJql(`project = ${PROJECT} AND issuetype = Defect AND statusCategory != Done`),
-    ...top3.map((t) => countJql(`project = ${PROJECT} AND issuetype = Defect AND statusCategory != Done AND cf[16047] = "${t.name.replace(/"/g, '')}"`)),
-  ]);
-  const openBy = {}; top3.forEach((t, i) => { t.open = openTop[i]; openBy[t.name] = openTop[i]; });
-  return { new: inWin.length, resolved, open, openBy, tenants, top3 };
+  for (const d of list) { if (!by.has(d.tenant)) by.set(d.tenant, []); by.get(d.tenant).push(d); }
+  const tenants = [...by].map(([name, ds]) => {
+    const cc = Object.entries(ds.reduce((m, d) => { m[d.category] = (m[d.category] || 0) + 1; return m; }, {})).sort((x, y) => y[1] - x[1]);
+    const comps = Object.entries(ds.reduce((m, d) => { m[d.component] = (m[d.component] || 0) + 1; return m; }, {})).filter(([c]) => c !== '(none)').sort((x, y) => y[1] - x[1]);
+    return { name, total: ds.length, open: ds.filter((d) => !d.done).length, done: ds.filter((d) => d.done).length, new: ds.filter((d) => d.isNew).length, mainly: `${cc.slice(0, 2).map(([c, n]) => `${c} (${n})`).join(', ')}${comps[0] ? `; mostly ${comps[0][0]}` : ''}`, keys: ds.filter((d) => !d.done).concat(ds).slice(0, 3).map((d) => d.key) };
+  }).sort((x, y) => y.total - x.total);
+  return { inSprint: list.length, done: list.filter((d) => d.done).length, open: list.filter((d) => !d.done).length, new: list.filter((d) => d.isNew).length, tenants, top3: tenants.filter((t) => t.name !== '(no client)').slice(0, 3) };
 };
 
 /**
@@ -177,7 +169,7 @@ const buildTenants = ({ rows, completed, defects, important, T }) => {
     if (!isDoneBucket(r.bucket) && r.due && r.due < T) t.overdue++;
   }
   for (const r of completed) { const t = get(r.tenant); t.doneInWindow++; t.doneItems.push({ key: r.key, text: plain(r.summary), hours: r.hours || 0 }); }
-  if (defects && !defects.error) { for (const d of defects.tenants) get(d.name).defNew = d.new; for (const [k, n] of Object.entries(defects.openBy)) if (m.has(k)) m.get(k).defOpen = n; }
+  if (defects && !defects.error) for (const d of defects.tenants) { const t = get(d.name); t.defNew = d.new; t.defOpen = d.open; t.defDone = d.done; t.defTotal = d.total; }
   if (Array.isArray(important)) for (const i of important) { const t = m.get(i.tenant); if (t) { if (i.color === 'red') t.atRisk++; else if (i.color === 'amber') t.amber++; } }
   return [...m.values()].map((t) => {
     const color = t.atRisk ? 'red' : (t.blocked || t.overdue || t.amber) ? 'amber' : 'green';
@@ -258,8 +250,8 @@ export const buildReport = async ({ mode = 'auto', week, sprintQ, getFlags, T = 
   const stages = [
     ['sprint tickets', () => fetchSprintTickets(sprint, conf, asOf)],
     ['completed this week', () => (kind === 'weekly' ? safe(() => fetchCompletedIn(sprint, conf, from, asOf)) : Promise.resolve(null))],
-    ['defects', () => safe(() => defectsIn({ from, to: asOf, T: asOf }))],
-    ['clean-up', () => safe(() => fetchCleanup(asOf))],
+    ['defects', () => safe(() => defectsIn({ sprint, from, to: asOf }))],
+    ['clean-up', () => safe(() => fetchCleanup(sprint, asOf))],
   ];
   let results;
   if (profile) { results = []; for (const [name, fn] of stages) results.push(await timed(name, fn)); }
@@ -323,7 +315,7 @@ export const renderReport = (e) => {
   const c = e.completed; const s = e.status; const r = e.releases; const d = e.defects; const cl = e.cleanup;
   const tt = e.topTenants.map((t) => `${t.name} ${t.count}`).join(' · ') || '-';
   const rel = `Software ${r.software} · Config ${r.config} · Content ${r.content} · Other ${r.other} (${r.total} release tickets dated this period, all tenants; ${r.released} released)`;
-  const def = d && !d.error ? `${d.new} new · ${d.resolved} resolved · ${d.open} open overall` : unavailable(d, 'Defects');
+  const def = d && !d.error ? `${d.new} created ${weekly ? 'this week' : 'in the sprint'} · ${d.done} resolved (Ready for QA or above) · ${d.open} open (below Ready for QA)` : unavailable(d, 'Defects');
   const st = `Done ${s.done} (${pct(s.done, s.total)}%) · Not done ${s.notDone} · Waiting/blocked ${s.waiting} (separate)`;
   const clean = cl && !cl.error ? `Waiting/blocked ${cl.waiting.total} (1 sprint ${cl.waiting.oneSprint} · 2 sprints ${cl.waiting.twoSprints} · 3+ sprints ${cl.waiting.threePlus}). Old tickets: ${cl.carriedReady} ready but stuck 4+ sprints (release or close) · ${cl.carriedNotReady} not ready after 4+ sprints · ${cl.stale60} quiet 60+ days` : unavailable(cl, 'Clean-up');
   out.push('## Summary', '', '| | |', '|---|---|',
@@ -332,14 +324,14 @@ export const renderReport = (e) => {
     `| **Releases** | ${rel} |`,
     `| **Defects** | ${def} |`,
     `| **Status${weekly ? ' (sprint to date)' : ''}** | ${st} |`,
-    `| **Clean-up** | ${clean} |`, '');
+    `| **Clean-up** (all ticket types) | ${clean} |`, '');
 
   out.push('### Top 5 completed (by effort, then size of the ask)', '');
   if (e.top5.length) out.push('| # | Ticket | Tenant | Type | Basis |', '|---|---|---|---|---|', ...e.top5.map((t, i) => `| ${i + 1} | ${L(t.key)} ${cell(trunc(t.summary, 70))} | ${t.tenant} | ${t.type} | ${t.basis} |`), '');
   else out.push('Nothing completed in the period.', '');
 
   out.push('### Defects: top 3 tenants', '');
-  if (d && !d.error && d.top3.length) out.push('| Tenant | New | Open | Mainly |', '|---|---|---|---|', ...d.top3.map((t) => `| ${t.name} | ${t.new} | ${t.open} | ${cell(t.mainly)} (${t.keys.map(L).join(', ')}) |`), '');
+  if (d && !d.error && d.top3.length) out.push('| Tenant | Created | Resolved | Open | Mainly |', '|---|---|---|---|---|', ...d.top3.map((t) => `| ${t.name} | ${t.new} | ${t.done} | ${t.open} | ${cell(t.mainly)} (${t.keys.map(L).join(', ')}) |`), '');
   else out.push(d?.error ? `${unavailable(d, 'Defects')}.` : 'No new defects with a client in the period.', '');
 
   out.push('### Important tickets not done (top 10, defects excluded)', '');
@@ -357,9 +349,9 @@ export const renderReport = (e) => {
   const main = withWork.slice(0, TOP); const rest = e.tenants.filter((t) => !main.includes(t));
   out.push('## By tenant', '', `What is done and what is open, from the ticket titles (Stories, Feature Change Requests and Product Assistance Requests ${weekly ? `done this week; open = worked in the sprint to date` : 'worked in the sprint'}), largest first. Top ${TOP} tenants; waiting/blocked tickets are only noted here and counted under Clean-up.`, '',
     '| Tenant | Done | Not done | Defects | Comment |', '|---|---|---|---|---|',
-    ...main.map((t) => `| ${DOT[t.color]} **${t.name}** (${t.done} of ${t.total} done) | ${items(t.doneItems)} | ${items(t.openItems)} | ${t.defNew} new${t.defOpen != null ? ` / ${t.defOpen} open` : ''} | ${cell(t.status)} |`), '');
-  if (rest.length) out.push(`**Smaller tenants:** ${rest.map((t) => (t.total ? `${t.name} (${t.done} of ${t.total} done${t.defNew ? `, ${t.defNew} new defect${t.defNew === 1 ? '' : 's'}` : ''})` : `${t.name} (defects only: ${t.defNew} new)`)).join(' · ')}`, '');
+    ...main.map((t) => `| ${DOT[t.color]} **${t.name}** (${t.done} of ${t.total} done) | ${items(t.doneItems)} | ${items(t.openItems)} | ${t.defTotal ? `${t.defNew} created · ${t.defDone} resolved · ${t.defOpen} open` : '-'} | ${cell(t.status)} |`), '');
+  if (rest.length) out.push('**Smaller tenants**', '', '| Tenant | Done | Not done | Defects |', '|---|---|---|---|',
+    ...rest.map((t) => `| ${t.name} | ${t.total ? `${t.done} of ${t.total}` : '-'} | ${t.total ? t.total - t.done : '-'} | ${t.defTotal ? `${t.defNew} created · ${t.defDone} resolved · ${t.defOpen} open` : '-'} |`), '');
 
-  out.push(`_Source: Jira and the release ledger${r.ledgerUpdated ? ` (updated ${String(r.ledgerUpdated).slice(0, 10)})` : ''}, ${e.generatedAt.slice(0, 10)}. Counted: ${e.types.join(', ')}; open tickets in the sprint (including roll-overs) plus Ready for QA / In QA / Done ones worked in the sprint (a status change, resolution or creation); tickets that only rolled over already at Ready for QA or above are old and left out. Release type comes from the release ticket's Component field (rules in lib/execreport.mjs, override in config.json "releaseTypes"); a release with several components counts in each type. Top 5 uses time booked, else the size of the ask (subtasks, links). Important tickets are starred in My Tracker, match a focus item by title, or are the Stories / Feature CRs with the most hours booked; their status update is the current status and Jira Updated date (no per-ticket history). Defect themes come from the title and component. "Quiet 60+ days" uses the Jira Updated date, which a bulk edit can reset, so check before closing._`);
   return out.join('\n');
 };

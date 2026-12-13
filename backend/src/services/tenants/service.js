@@ -1,6 +1,8 @@
 // Tenant pages rules: what may be saved, the automatic log entries, and the warnings. No HTTP here.
 import * as store from './store.js';
 import { DEFAULT_CHECKLIST } from './template.js';
+import { changesFor, factsFor, uatProdDrift } from './s3.js';
+import { MIRROR_DIR } from './s3sync.js';
 
 export const STATUSES = ['Onboarding', 'In UAT', 'In Prod', 'On hold', 'Retired'];
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
@@ -40,8 +42,9 @@ const progress = (checklist) => {
 };
 
 /** Things that need a look. Only what is known from this page's own data; drift, offline and new stores come from later sources. */
-export const warningsFor = (tenant, checklist, now = today()) => {
+export const warningsFor = (tenant, checklist, now = today(), drift = []) => {
   const out = [];
+  if (drift.length && ['Onboarding', 'In UAT'].includes(tenant.status)) out.push({ kind: 's3-drift', text: `UAT and prod differ on ${drift.length} module${drift.length > 1 ? 's' : ''}: ${drift.slice(0, 3).join('; ')}${drift.length > 3 ? '…' : ''}` });
   if (tenant.status === 'Onboarding') {
     if (tenant.uatDate && tenant.uatDate < now) out.push({ kind: 'date-passed', text: `UAT date was ${tenant.uatDate} and status is still ${tenant.status}` });
     if (tenant.prodDate && tenant.prodDate < now) out.push({ kind: 'date-passed', text: `PROD date was ${tenant.prodDate} and status is still ${tenant.status}` });
@@ -54,13 +57,14 @@ export const warningsFor = (tenant, checklist, now = today()) => {
 
 export const list = (now = today()) => store.listTenants().map((t) => {
   const checklist = store.listChecklist(t.id);
-  return { ...t, checklist: progress(checklist), warnings: warningsFor(t, checklist, now).length };
+  return { ...t, checklist: progress(checklist), warnings: warningsFor(t, checklist, now, uatProdDrift(MIRROR_DIR, t.id)).length };
 });
 
 export const detail = (id, now = today()) => {
   const tenant = exists(id);
   const checklist = store.listChecklist(id);
-  return { tenant, fields: store.listFields(id), fieldGroups: FIELD_GROUPS, links: store.listLinks(id), log: store.listLog(id), checklist, progress: progress(checklist), warnings: warningsFor(tenant, checklist, now), statuses: STATUSES };
+  return { tenant, fields: store.listFields(id), fieldGroups: FIELD_GROUPS, links: store.listLinks(id), log: store.listLog(id), checklist, progress: progress(checklist), warnings: warningsFor(tenant, checklist, now, uatProdDrift(MIRROR_DIR, id)), statuses: STATUSES,
+    facts: factsFor(id), changes: changesFor(id) };
 };
 
 const autoLog = (id, text) => store.addLog(id, 'auto', text, isoNow());
