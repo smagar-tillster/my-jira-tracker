@@ -25,7 +25,7 @@ export const createQuickService = ({ run = runQuickAnalysis, deps = realDeps, cf
 
   /** Starts a run unless one is going. Returns true when it started. */
   let lastFailure = null;   // why the last run failed when even that could not be written to the database (disk I/O errors), so the page can still say
-  const IO = /disk I\/O error|SQLITE_IOERR|database is locked|SQLITE_BUSY/i;
+  const IO = /disk I\/O error|SQLITE_IOERR|database is locked|SQLITE_BUSY|readonly database|SQLITE_READONLY/i;
   const runOnce = async () => {
     const d = deps(now);
     const r = await run({ ...d, fetchSprint: () => getSprint(d, { fresh: true }), cfg: cfgOf(), now });
