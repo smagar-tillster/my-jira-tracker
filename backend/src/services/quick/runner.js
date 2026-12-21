@@ -1,15 +1,13 @@
 // One Quick Analysis run: read the sprint and my tickets, find what is new, and group my open tickets. Jira, the model and the clock are passed in, so a run can be tested without any of them.
 import fs from 'node:fs';
 import { CONFIG_FILE } from '../../../delivery/lib/paths.mjs';
-import { runClaude, parseModelJson } from '../../../delivery/lib/reviewgen.mjs';
 import { redactSecrets } from '../../../delivery/lib/reviews.mjs';
 import * as store from './store.js';
 import {
   DEFAULT_SCHEDULE, bucketOf, isFE, isUnassigned, clientsOf, findNewKeys, priorityOf, fallbackGroups,
 } from './rules.js';
-import { GROUP_PROMPT, buildGroupInput, groupHash, resolveGroups } from './ai.js';
 
-/** delivery/config.json "quickAnalysis": { startHour, endHour, intervalMinutes, weekdaysOnly, disabled, models: { group } }. */
+/** delivery/config.json "quickAnalysis": { startHour, endHour, intervalMinutes, weekdaysOnly, disabled. */
 export const quickConfig = () => {
   let c = {};
   try { c = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')).quickAnalysis || {}; } catch { /* no config: defaults */ }
@@ -20,8 +18,7 @@ export const quickConfig = () => {
       intervalMinutes: num(c.intervalMinutes, DEFAULT_SCHEDULE.intervalMinutes), weekdaysOnly: c.weekdaysOnly !== false,
     },
     disabled: c.disabled === true,
-    models: { group: c.models?.group || 'sonnet' },
-    timeoutMs: num(c.timeoutMs, 240000), readKeepDays: num(c.readKeepDays, 14),
+    readKeepDays: num(c.readKeepDays, 14),
   };
 };
 
@@ -34,10 +31,8 @@ export const view = (i) => ({
   created: i.created, updated: i.updated, dueDate: i.dueDate || null, releaseDate: i.releaseDate && i.releaseDate !== 'NA' ? i.releaseDate : null,
 });
 
-const failReason = (r) => String(r?.reason || 'no answer').slice(0, 160);
-
 export const runQuickAnalysis = async ({
-  fetchSprint, fetchMine, feMembers, claude = runClaude, cfg = quickConfig(), now = () => new Date(),
+  fetchSprint, fetchMine, cfg = quickConfig(), now = () => new Date(),
 }) => {
   const started = now();
   const startedIso = started.toISOString();
@@ -62,22 +57,10 @@ export const runQuickAnalysis = async ({
     const newTickets = rows.map((r) => ({ ...view(sprintByKey.get(r.key)), firstSeenAt: r.firstSeenAt, read: !!r.readAt, fe: isFE(sprintByKey.get(r.key)) }));
     const unreadKeys = new Set(rows.filter((r) => !r.readAt).map((r) => r.key));
 
-    // 2. my open tickets, grouped by meaning with a next step and a priority (not the unread new ones, which are in section 1)
+    // 2. my open tickets, grouped by rules only (client, dates and status give the priority and the next step): no model is used, so a run is as fast as Jira
     const open = mine.filter((m) => bucketOf(m) !== 'done' && !unreadKeys.has(m.key));
     const openByKey = new Map(open.map((m) => [m.key, m]));
-    let groups = null; let source = 'ai'; let newHash; let storedGroups;
-    if (open.length) {
-      const hash = groupHash(open, started);
-      const prev = store.getState();
-      if (prev.groupHash === hash && prev.groups) groups = prev.groups;
-      else {
-        const r = await claude({ prompt: GROUP_PROMPT, input: buildGroupInput(open, started), model: cfg.models.group, timeoutMs: cfg.timeoutMs });
-        groups = r.ok ? resolveGroups(parseModelJson(r.text), open, started) : null;
-        if (groups) { newHash = hash; storedGroups = groups; }
-        else notes.push(`My tickets are grouped by client and date only: the model could not be used (${failReason(r)}).`);
-      }
-      if (!groups) { groups = fallbackGroups(open, started); source = 'rules'; }
-    } else groups = [];
+    const groups = open.length ? fallbackGroups(open, started) : [];
     const myGroups = groups.map((g) => ({
       title: g.title, priority: g.priority, why: g.why, action: g.action,
       tickets: g.keys.filter((k) => openByKey.has(k)).map((k) => ({ ...view(openByKey.get(k)), priority: priorityOf(openByKey.get(k), started) })),
@@ -87,9 +70,9 @@ export const runQuickAnalysis = async ({
       generatedAt: startedIso, durationSec: Math.round((Date.now() - t0) / 100) / 10, baseline,
       counts: { sprint: sprint.length, newUnread: unreadKeys.size, myOpen: open.length },
       newTickets,
-      myTickets: { source, groups: myGroups }, notes,
+      myTickets: { source: 'rules', groups: myGroups }, notes,
     };
-    store.finishRun({ status: 'ok', durationMs: Date.now() - t0, report, ...(newHash ? { groupHash: newHash, groups: storedGroups } : {}) });
+    store.finishRun({ status: 'ok', durationMs: Date.now() - t0, report });
     return { ok: true, report };
   } catch (e) {
     const error = String(e?.message || e).split('\n')[0].slice(0, 300);
