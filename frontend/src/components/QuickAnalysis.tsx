@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  quickApi, jiraApi, jiraIcon, QuickReport, QuickStatus, QuickTicket, QuickNewTicket, QuickFeCandidate, QuickGroup, QuickTeamWork, QuickTeamMember,
+  quickApi, jiraApi, jiraIcon, QuickReport, QuickStatus, QuickTicket, QuickNewTicket, QuickGroup, QuickTeamWork, QuickTeamMember,
 } from '../services/api';
 import { BUCKET_PILL } from '../utils/statusBuckets';
 import { parseLocalDate } from '../utils/dateUtils';
 import { ListControls } from './delivery/shared';
+import StartWorkButton from './StartWorkButton';
 import { filterRows } from './delivery/search';
 import TenantGroupList from './delivery/TenantGroupList';
 import { GroupOrder, cleanTenants, groupByTenant } from './delivery/tenantGrouping';
@@ -134,7 +135,7 @@ const TicketCell = ({ t, tags }: { t: QuickTicket; tags?: React.ReactNode }) => 
 );
 
 // ---------------------------------------------------------------- 1. new tickets
-const newTextOf = (t: QuickNewTicket) => [t.key, t.summary, t.assignee, t.status, t.description, ...t.clients].join(' ');
+const newTextOf = (t: QuickNewTicket) => [t.key, t.summary, t.assignee, t.status, ...t.clients].join(' ');
 const NEW_GROUPS: GroupSpec<QuickNewTicket>[] = [
   { id: 'none', label: 'None', hint: 'One list, no groups' },
   { id: 'client', label: 'Client', hint: 'One group per client (a ticket for several clients appears under each)', tenantsOf: t => t.clients, order: mostFirst<QuickNewTicket>() },
@@ -156,13 +157,21 @@ const FlagButtons = ({ k, flags, onFlag }: { k: string; flags: QuickFlags; onFla
   );
 };
 
+/** Two lines: the key with its tags, then the summary on one line (the full text is the tooltip). */
+const CompactTicketCell = ({ t, tags }: { t: QuickTicket; tags?: React.ReactNode }) => (
+  <div className="min-w-0">
+    <div className="flex items-center gap-1.5 flex-wrap"><TypeIcon type={t.type} icon={t.typeIcon} /><TicketLink t={t} />{tags}</div>
+    <div className="text-gray-800 truncate" title={t.summary}>{t.summary}</div>
+  </div>
+);
+
 const NewTickets = ({ all, showRead, onToggleRead, onRead, flags, onFlag }: {
   all: QuickNewTicket[]; showRead: boolean; onToggleRead: () => void; onRead: (key: string, read: boolean) => void; flags: QuickFlags; onFlag: (flag: QuickFlag, key: string) => void;
 }) => {
   const readCount = all.filter(t => t.read).length;
   const items = showRead ? all : all.filter(t => !t.read);
   return (
-    <QuickList items={items} unit="ticket" groups={NEW_GROUPS} textOf={newTextOf} placeholder="Search key, summary, assignee or description…"
+    <QuickList items={items} unit="ticket" groups={NEW_GROUPS} textOf={newTextOf} placeholder="Search key, summary, assignee or client…"
       empty={'Nothing new since you last read. New tickets added to the sprint show up here.'}
       extra={<>
         {readCount > 0 && <button onClick={onToggleRead} className="px-3 py-1 rounded-lg text-sm font-medium bg-white ring-1 ring-gray-300 text-gray-700 hover:bg-gray-100 whitespace-nowrap">{showRead ? 'Hide' : 'Show'} read ({readCount})</button>}
@@ -171,8 +180,8 @@ const NewTickets = ({ all, showRead, onToggleRead, onRead, flags, onFlag }: {
       table={(rows) => (
         <table className={TABLE}>
           <thead className={THEAD}><tr>
-            <th className={`${TH} w-[64px]`}>Read</th><th className={`${TH} w-[84px]`}>Mark</th><th className={`${TH} w-[32%]`}>Ticket</th><th className={`${TH} w-[150px]`}>Status</th>
-            <th className={`${TH} w-[160px]`}>Assignee</th><th className={`${TH} w-[130px]`}>Added</th><th className={TH}>Description</th>
+            <th className={`${TH} w-[64px]`}>Read</th><th className={`${TH} w-[84px]`}>Mark</th><th className={TH}>Ticket</th><th className={`${TH} w-[150px]`}>Status</th>
+            <th className={`${TH} w-[160px]`}>Assignee</th><th className={`${TH} w-[130px]`}>Added</th><th className={`${TH} w-[150px]`}>Work</th>
           </tr></thead>
           <tbody>
             {rows.map(t => (
@@ -185,11 +194,11 @@ const NewTickets = ({ all, showRead, onToggleRead, onRead, flags, onFlag }: {
                   </button>
                 </td>
                 <td className={`${TD} pt-[11px]`}><FlagButtons k={t.key} flags={flags} onFlag={onFlag} /></td>
-                <td className={TD}><TicketCell t={t} tags={<><Pills items={t.clients} />{t.fe && <span className="px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800">FE</span>}</>} /></td>
+                <td className={`${TD} max-w-0`}><CompactTicketCell t={t} tags={<><Pills items={t.clients} />{t.fe && <span className="px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800">FE</span>}</>} /></td>
                 <td className={TD}><StatusPill t={t} /></td>
                 <td className={`${TD} text-gray-700`}>{t.assignee || <span className="text-gray-400">Unassigned</span>}</td>
                 <td className={`${TD} text-xs text-gray-500`}>{dayTime(t.firstSeenAt)}</td>
-                <td className={TD}>{t.description ? <p className="text-sm text-gray-700 line-clamp-4">{t.description}</p> : <p className="text-sm text-gray-400">No description on the ticket.</p>}</td>
+                <td className={TD}><StartWorkButton ticketKey={t.key} /></td>
               </tr>
             ))}
           </tbody>
@@ -198,109 +207,104 @@ const NewTickets = ({ all, showRead, onToggleRead, onRead, flags, onFlag }: {
   );
 };
 
-// ---------------------------------------------------------------- 2. FE ticket assignment
-const feTextOf = (c: QuickFeCandidate) => [c.key, c.summary, c.assignee, c.status, c.analysis, c.suggestion?.name, ...c.clients, ...c.areas].join(' ');
-const FE_GROUPS: GroupSpec<QuickFeCandidate>[] = [
-  { id: 'none', label: 'None', hint: 'One list, no groups' },
-  { id: 'client', label: 'Client', hint: 'One group per client', tenantsOf: c => c.clients, order: mostFirst<QuickFeCandidate>() },
-];
-
-const isLarge = (size: QuickTeamWork['size']) => size === 'L' || size === 'XL';
-const LARGE_BADGE = 'px-1 rounded text-[11px] font-bold bg-amber-100 text-amber-800 ring-1 ring-amber-300';
-
+// ---------------------------------------------------------------- FE team allocation
 const WorkLink = ({ w }: { w: QuickTeamWork }) => (
-  <a href={w.url} target="_blank" rel="noopener noreferrer" title={`${w.summary}${w.clients.length ? ` (${w.clients.join(', ')})` : ''}`}
-    className={`inline-flex items-center gap-1 text-sm font-medium hover:underline ${isLarge(w.size) ? 'text-amber-800' : 'text-blue-700'}`}>
-    {w.key}{isLarge(w.size) && <span className={LARGE_BADGE}>{w.size}</span>}
-  </a>
+  <span className="inline-flex items-center gap-1.5 min-w-0">
+    <a href={w.url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-blue-700 hover:underline shrink-0">{w.key}</a>
+    <span className="text-sm text-gray-600 truncate" title={w.summary}>{w.summary}</span>
+  </span>
 );
 
-/** Who has what: only the aligned (in progress, not blocked) tickets, the outstanding work. Large ones (L, XL) are shown apart and marked. */
-const FeTeam = ({ team }: { team: QuickTeamMember[] }) => (
-  <table className="w-full text-sm">
-    <thead><tr className="text-left text-xs text-gray-500"><th className="py-1 pr-3 font-medium w-48">Who</th><th className="py-1 pr-3 font-medium">Outstanding tickets</th></tr></thead>
-    <tbody>
-      {team.map(m => {
-        const large = m.work.filter(w => isLarge(w.size)); const other = m.work.filter(w => !isLarge(w.size));
-        const largeBy = (c: string) => large.filter(w => w.clients.includes(c)).length;
-        return (
-          <tr key={m.name} className="border-t border-gray-100 align-top">
-            <td className="py-2 pr-3 whitespace-nowrap"><span className="font-medium text-gray-800">{m.name}</span> <span className="ml-1 px-2 py-0.5 rounded bg-orange-100 text-orange-800 text-xs font-semibold">{m.aligned}</span></td>
-            <td className="py-2">
-              {m.aligned === 0 ? <span className="text-gray-400 text-xs">nothing aligned</span> : (
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap gap-1">{m.clients.map(c => (
-                    <span key={c.name} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800 ring-1 ring-gray-200">{c.name} {c.n}{largeBy(c.name) > 0 && <span className={LARGE_BADGE} title="Large tickets for this client">L{largeBy(c.name)}</span>}</span>
-                  ))}</div>
-                  {large.length > 0 && <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="text-xs font-semibold text-amber-800">Large</span>{large.map(w => <WorkLink key={w.key} w={w} />)}</div>}
-                  {other.length > 0 && <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="text-xs font-semibold text-gray-500">{large.length ? 'Others' : 'Tickets'}</span>{other.map(w => <WorkLink key={w.key} w={w} />)}</div>}
-                </div>
-              )}
-            </td>
-          </tr>
-        );
-      })}
-    </tbody>
-  </table>
-);
+// The last answer is kept in the page, so opening the panel again shows it at once while it is checked again in the background (the backend also keeps the sprint for 2 minutes).
+let lastTeam: { team: QuickTeamMember[]; fetchedAt: string } | null = null;
 
-/** The team panel reads the sprint when it opens (and when you come back to the page), so its counts always agree with the Tasks list. */
+/** The team panel shows the last answer at once and reads again when it opens (and when you come back to the page). `reload(true)` forces a new read from Jira. */
 const useLiveTeam = (open: boolean) => {
-  const [team, setTeam] = useState<QuickTeamMember[] | null>(null);
+  const [data, setData] = useState(lastTeam);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const aliveRef = useRef(true);
+  const reload = useCallback((fresh = false) => {
+    setBusy(true);
+    return quickApi.team(fresh).then(t => { lastTeam = t; if (aliveRef.current) { setData(t); setError(null); } })
+      .catch(e => { if (aliveRef.current) setError(e instanceof Error ? e.message : 'Could not read the sprint'); })
+      .finally(() => { if (aliveRef.current) setBusy(false); });
+  }, []);
   useEffect(() => {
     if (!open) return undefined;
-    let alive = true;
-    const load = () => quickApi.team().then(t => { if (alive) { setTeam(t); setError(null); } }).catch(e => { if (alive) setError(e instanceof Error ? e.message : 'Could not read the sprint'); });
-    load();
-    window.addEventListener('focus', load);
-    return () => { alive = false; window.removeEventListener('focus', load); };
-  }, [open]);
-  return { team, error };
+    aliveRef.current = true;
+    reload();
+    const onFocus = () => { reload(); };
+    window.addEventListener('focus', onFocus);
+    return () => { aliveRef.current = false; window.removeEventListener('focus', onFocus); };
+  }, [open, reload]);
+  return { team: data?.team ?? null, fetchedAt: data?.fetchedAt ?? null, error, busy, reload };
 };
 
-const FeAssignment = ({ report, showTeam, onToggleTeam }: { report: QuickReport; showTeam: boolean; onToggleTeam: () => void }) => {
-  const { team, error } = useLiveTeam(showTeam);
+const initials = (name: string) => name.split(/[\s,]+/).filter(Boolean).slice(0, 2).map(p => p[0].toUpperCase()).join('');
+
+/** Who has which aligned tickets (in progress, not blocked), most aligned first, one collapsible card per person. The FE team is the one set with the FE Team filter on the Tasks list. */
+const TeamModal = ({ onClose }: { onClose: () => void }) => {
+  const { team, fetchedAt, error, busy, reload } = useLiveTeam(true);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (n: string) => setOpen(p => { const x = new Set(p); if (x.has(n)) x.delete(n); else x.add(n); return x; });
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, [onClose]);
+  const total = team?.reduce((n, m) => n + m.aligned, 0) ?? 0;
+  const max = Math.max(1, ...(team?.map(m => m.aligned) ?? [1]));
   return (
-  <>
-    <QuickList items={report.feCandidates} unit="ticket" groups={FE_GROUPS} textOf={feTextOf} placeholder="Search key, summary, client, area or person…"
-      empty="No FE tickets to place right now."
-      belowControls={showTeam ? (
-        <div className="mb-3 p-3 rounded-lg bg-white border border-gray-200">
-          {error ? <p className="text-sm text-red-700">❌ {error}</p> : !team ? <p className="text-sm text-gray-500">Reading the sprint…</p> : team.length === 0 ? <p className="text-sm text-gray-500">Nobody on the FE team has a ticket in this sprint.</p> : <FeTeam team={team} />}
-          <p className="text-xs text-gray-500 mt-2">Aligned = in progress and not blocked, read from the sprint just now. L marks large tickets (L or XL); the size comes from the last report run.</p>
+    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-start justify-center px-6 pt-20 pb-6 overflow-auto" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100">
+          <div className="flex-1">
+            <h3 className="text-lg font-semibold text-gray-900">FE team allocation</h3>
+            <p className="text-sm text-gray-500 mt-0.5">{team ? `${team.length} people with sprint work · ${total} aligned tickets${fetchedAt ? ` · read ${timeOf(fetchedAt)}` : ''}` : 'Reading the sprint…'}{busy && team ? ' · updating…' : ''}</p>
+          </div>
+          <button onClick={() => { reload(true); }} disabled={busy} title="Read the sprint from Jira again" className="px-3 py-1.5 rounded-lg text-sm text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50 disabled:opacity-50">↻ Refresh</button>
+          {team && team.length > 0 && (
+            <button onClick={() => setOpen(open.size ? new Set() : new Set(team.map(m => m.name)))} className="px-3 py-1.5 rounded-lg text-sm text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50">{open.size ? 'Collapse all' : 'Expand all'}</button>
+          )}
+          <button onClick={onClose} className="w-8 h-8 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100" title="Close (Esc)">✕</button>
         </div>
-      ) : undefined}
-      extra={report.feTeam.length > 0 ? <button onClick={onToggleTeam} className="px-3 py-1 rounded-lg text-sm font-medium bg-white ring-1 ring-gray-300 text-gray-700 hover:bg-gray-100 whitespace-nowrap">{showTeam ? 'Hide' : 'Show'} who has what</button> : undefined}
-      summary={(rows) => {
-        const n = rows.filter(c => c.origin === 'new').length; const m = rows.length - n;
-        return `${rows.length} ticket${rows.length === 1 ? '' : 's'} · ${n} new · ${m} mine`;
-      }}
-      table={(rows) => (
-        <table className={TABLE}>
-          <thead className={THEAD}><tr>
-            <th className={`${TH} w-[72px]`}>From</th><th className={`${TH} w-[28%]`}>Ticket</th><th className={`${TH} w-[140px]`}>Status</th>
-            <th className={`${TH} w-[130px]`}>Date</th><th className={`${TH} w-[130px]`}>Now with</th><th className={TH}>Analysis</th>
-          </tr></thead>
-          <tbody>
-            {rows.map(c => (
-              <tr key={`${c.origin}-${c.key}`} className={ROW}>
-                <td className={TD}><span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${c.origin === 'new' ? 'bg-sky-100 text-sky-800' : 'bg-gray-100 text-gray-700'}`}>{c.origin === 'new' ? 'New' : 'Mine'}</span></td>
-                <td className={TD}><TicketCell t={c} tags={<><Pills items={c.clients} />{c.areas.map(a => <span key={a} className="px-1.5 py-0.5 rounded text-xs text-gray-600 bg-white ring-1 ring-gray-200">{a}</span>)}</>} /></td>
-                <td className={TD}><StatusPill t={c} /></td>
-                <td className={TD}><DateChip t={c} /></td>
-                <td className={`${TD} text-gray-700`}>{c.assignee || <span className="text-gray-400">unassigned</span>}</td>
-                <td className={TD}><p title={c.analysis} className="text-sm text-gray-700 break-words" style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 5, overflow: 'hidden' }}>{c.analysis}</p></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )} />
-  </>
+        <div className="px-6 py-5 bg-gray-50/60 space-y-3 max-h-[70vh] overflow-auto">
+          {error ? <p className="text-sm text-red-700">❌ {error}</p> : !team ? null
+            : team.length === 0 ? <p className="text-sm text-gray-500">Nobody on the FE team has a ticket in this sprint. Mark people with the FE Team filter on the Tasks list.</p>
+            : team.map(m => {
+              const isOpen = open.has(m.name);
+              return (
+                <section key={m.name} className="bg-white rounded-xl ring-1 ring-gray-200 shadow-sm">
+                  <button onClick={() => toggle(m.name)} aria-expanded={isOpen} className="w-full flex items-center gap-3 px-4 py-3 text-left">
+                    <span className="w-9 h-9 shrink-0 rounded-full bg-indigo-100 text-indigo-700 text-sm font-semibold flex items-center justify-center">{initials(m.name)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2">
+                        <span className="font-semibold text-gray-900 truncate">{m.name}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 text-xs font-semibold" title="Aligned tickets: in progress and not blocked">{m.aligned} aligned</span>
+                      </span>
+                      <span className="mt-1.5 block h-1.5 rounded-full bg-gray-100"><span className="block h-1.5 rounded-full bg-orange-400" style={{ width: `${Math.round((m.aligned / max) * 100)}%` }} /></span>
+                      {m.clients.length > 0 && <span className="mt-1.5 flex flex-wrap gap-1">{m.clients.map(c => <span key={c.name} className="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-700">{c.name} {c.n}</span>)}</span>}
+                    </span>
+                    <span className={`text-gray-400 transition-transform ${isOpen ? 'rotate-90' : ''}`}>▸</span>
+                  </button>
+                  {isOpen && (
+                    <div className="px-4 pb-3 pt-1 border-t border-gray-100">
+                      {m.aligned === 0 ? <p className="text-sm text-gray-400 py-1">Nothing aligned: free for new work.</p>
+                        : <ul className="divide-y divide-gray-100">{m.work.map(w => <li key={w.key} className="flex items-center gap-3 py-1.5 min-w-0"><WorkLink w={w} /><span className="ml-auto text-xs text-gray-400 shrink-0">{w.status}</span></li>)}</ul>}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+        </div>
+        <p className="px-6 py-3 text-xs text-gray-500 border-t border-gray-100">Read from the sprint just now, with the same rule as the Tasks list (FE Team filter). Aligned = in progress and not blocked.</p>
+      </div>
+    </div>
   );
 };
 
-// ---------------------------------------------------------------- 3. my tickets
+// ---------------------------------------------------------------- 2. my tickets
 type MineRow = QuickGroup['tickets'][number] & { groupTitle: string };
 const PRIORITY_LABEL: Record<QuickGroup['priority'], string> = { high: 'High', medium: 'Medium', low: 'Low' };
 const PRIORITY_CHIP: Record<QuickGroup['priority'], string> = { high: 'bg-red-100 text-red-800', medium: 'bg-amber-100 text-amber-800', low: 'bg-gray-100 text-gray-700' };
@@ -357,7 +361,7 @@ const tidyNote = (n: string) => {
   return m ? `${m[1]} FE team member${m[1] === '1' ? '' : 's'} with no sprint ticket (not offered work): ${m[2]}` : n;
 };
 
-export type QuickTab = 'new' | 'fe' | 'mine';
+export type QuickTab = 'new' | 'mine';
 
 export interface QuickViewProps {
   report: QuickReport | null; status: QuickStatus | null; error: string | null; loading: boolean;
@@ -374,8 +378,7 @@ export const QuickAnalysisView: React.FC<QuickViewProps> = ({ report, status, er
   const read = report?.newTickets.filter(t => t.read) ?? [];
   const notes = (report?.notes ?? []).filter(isUsefulNote).map(tidyNote);
   const tabs: { id: QuickTab; label: string; count?: number }[] = [
-    { id: 'new', label: '🆕 New tickets', count: report ? unread.length : undefined },
-    { id: 'fe', label: '🧩 FE ticket assignment', count: report?.feCandidates.length },
+    { id: 'new', label: '🆕 New Tickets', count: report ? unread.length : undefined },
     { id: 'mine', label: '🎯 My tickets', count: report?.counts.myOpen },
   ];
 
@@ -389,10 +392,14 @@ export const QuickAnalysisView: React.FC<QuickViewProps> = ({ report, status, er
           </button>
         ))}
         <div className="ml-auto flex flex-col items-end gap-0.5 whitespace-nowrap">
-          <button onClick={onRun} disabled={!!status?.running}
-            className="px-3 py-1.5 rounded-lg text-sm font-medium bg-blue-500 text-white hover:bg-blue-600 disabled:opacity-60 disabled:cursor-not-allowed">
-            {status?.running ? '⏳ Running…' : '🔄 Run now'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button onClick={onToggleTeam} title="Who has which aligned tickets, most aligned first"
+              className="px-3 py-1.5 rounded-lg text-sm font-medium bg-white ring-1 ring-gray-300 text-gray-700 hover:bg-gray-100">👥 FE team</button>
+            <button onClick={onRun} disabled={!!status?.running}
+              className="px-3 py-1.5 rounded-lg text-sm font-medium bg-blue-500 text-white hover:bg-blue-600 disabled:opacity-60 disabled:cursor-not-allowed">
+              {status?.running ? '⏳ Running…' : '🔄 Run now'}
+            </button>
+          </div>
           <span className="text-[11px] leading-tight text-gray-500" title={status?.nextRunAt ? `Next run about ${shortTime(status.nextRunAt)}. Set in backend/delivery/config.json, quickAnalysis` : undefined}>
             {status?.running ? '⏳ Running now…'
               : status?.lastRunAt ? `Last run ${clock(status.lastRunAt)}${status.lastDurationMs ? ` (${Math.round(status.lastDurationMs / 1000)}s)` : ''}` : 'Not run yet'}
@@ -419,9 +426,9 @@ export const QuickAnalysisView: React.FC<QuickViewProps> = ({ report, status, er
           </div>
         )}
         {report && tab === 'new' && <NewTickets all={[...unread, ...read]} showRead={showRead} onToggleRead={onToggleRead} onRead={onSetRead} flags={flags} onFlag={onFlag} />}
-        {report && tab === 'fe' && <FeAssignment report={report} showTeam={showTeam} onToggleTeam={onToggleTeam} />}
         {report && tab === 'mine' && <MyTickets mine={report.myTickets.groups} source={report.myTickets.source} />}
       </div>
+      {showTeam && <TeamModal onClose={onToggleTeam} />}
     </div>
   );
 };
@@ -495,7 +502,6 @@ const QuickAnalysis: React.FC<{ active?: boolean }> = ({ active = true }) => {
     setReport(r => r && ({
       ...r,
       newTickets: r.newTickets.map(t => (t.key === key ? { ...t, read } : t)),
-      feCandidates: read ? r.feCandidates.filter(c => !(c.origin === 'new' && c.key === key)) : r.feCandidates,
       counts: { ...r.counts, newUnread: r.counts.newUnread + (read ? -1 : 1) },
     }));
     try { await quickApi.markRead(key, read); window.dispatchEvent(new Event('quick-changed')); } catch { /* reloaded below */ }

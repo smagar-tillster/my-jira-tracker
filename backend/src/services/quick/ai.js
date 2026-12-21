@@ -1,6 +1,5 @@
-// The two places Quick Analysis asks a model for judgment, and how its answers are checked. Everything else is rules (see rules.js).
-//   1. size and a short analysis of each new FE ticket (cached per ticket until it is edited)
-//   2. grouping my open tickets by meaning, with the next action and a priority (cached until the tickets change)
+// The one place Quick Analysis asks a model for judgment, and how its answer is checked. Everything else is rules (see rules.js).
+//   grouping my open tickets by meaning, with the next action and a priority (cached until the tickets change)
 // Inputs are scrubbed of secret-like text and card numbers first. A model answer can add information but never lowers a priority that
 // the due and release dates already make high or medium.
 import crypto from 'node:crypto';
@@ -11,43 +10,6 @@ const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); 
 const safe = (s, n) => redactSecrets(clip(s, n)).text;
 const ymd = (d) => (d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '');
 const iso = (v) => String(v || '').slice(0, 10);
-
-// ---------------------------------------------------------------- 1. size and analysis of new FE tickets
-export const SIZES = ['S', 'M', 'L', 'XL'];
-
-export const SIZE_PROMPT = `You help a front-end (FE) team lead triage new Jira tickets for a kiosk ordering app. On stdin is a JSON list of tickets (key, type, summary, description, client, components, status). For EACH ticket write a quick analysis and a size. Answer with ONE JSON object and nothing else (no prose, no code fence): {"tickets":[{"key","size","sizeWhy","analysis","areas"}]}.
-
-- size: "S" (about a day or less), "M" (two to three days), "L" (about a week), "XL" (more than a week, or it should be split first). Judge from what the ticket says; if the description is thin, say so in sizeWhy and lean to the smaller of two plausible sizes.
-- sizeWhy: one short sentence naming what drives the size.
-- analysis: two sentences at most: what is being asked, and where the work probably is (screens, configuration, tenant overrides). Mark inference as such ("probably", "the ticket does not say").
-- areas: one to three short lowercase tags for the area touched (for example "menu", "cart", "promotion-config", "receipt", "translations").
-Rules: use only what is on stdin; never invent a cause, a tenant or a file. Never quote a secret, token, password, card number or personal data. No names of people. Keep every value short.`;
-
-export const buildSizeInput = (tickets) => JSON.stringify(tickets.map((t) => ({
-  key: t.key, type: t.issueType, summary: safe(t.summary, 200), description: safe(t.description, 700),
-  client: t.client || '', components: t.components || [], status: t.status,
-})));
-
-/** Map of key -> { size, sizeWhy, analysis, areas } for the keys that were asked about and answered sensibly. Anything else is left out. */
-export const parseSizeAnswer = (json, keys) => {
-  const want = new Set(keys);
-  const out = new Map();
-  for (const r of Array.isArray(json?.tickets) ? json.tickets : []) {
-    const key = String(r?.key || '').toUpperCase();
-    if (!want.has(key) || out.has(key)) continue;
-    const size = String(r.size || '').toUpperCase();
-    out.set(key, {
-      size: SIZES.includes(size) ? size : null,
-      sizeWhy: safe(r.sizeWhy, 200),
-      analysis: safe(r.analysis, 400),
-      areas: (Array.isArray(r.areas) ? r.areas : []).map((a) => String(a).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')).filter(Boolean).slice(0, 3),
-    });
-  }
-  return out;
-};
-
-/** What to show when the model could not be used: no size guess, just the opening of the description. */
-export const plainAnalysis = (t) => ({ size: null, sizeWhy: '', analysis: safe(t.description, 220) || 'No description on the ticket.', areas: [] });
 
 // ---------------------------------------------------------------- 2. grouping my open tickets
 export const GROUP_PROMPT = `You help an engineer plan their open Jira tickets. On stdin is a JSON object: today's date and a list of the engineer's tickets that are not done (key, summary, status, bucket, client, components, due, release, parent). Group the tickets that belong together by meaning (the same feature, the same client and area, a ticket and its follow-ups) and say what to do next. Answer with ONE JSON object and nothing else (no prose, no code fence): {"groups":[{"title","priority","why","action","keys"}]}.

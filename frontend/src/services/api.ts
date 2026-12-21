@@ -418,23 +418,19 @@ export interface QuickTicket {
   key: string; url: string; summary: string; description: string; type: string; /** Jira's own icon URL for the type (shown through jiraIcon), or null. */ typeIcon?: string | null; status: string; bucket: 'blocked' | 'aligned' | 'done';
   assignee: string; client: string; clients: string[]; components: string[]; created: string; updated: string; dueDate: string | null; releaseDate: string | null;
 }
-export type QuickSize = 'S' | 'M' | 'L' | 'XL';
 export interface QuickNewTicket extends QuickTicket { firstSeenAt: string; read: boolean; fe: boolean }
-export interface QuickFeCandidate extends QuickTicket {
-  origin: 'new' | 'mine'; size: QuickSize | null; sizeWhy: string; analysis: string; areas: string[];
-  suggestion: { name: string; why: string; alternatives: { name: string; aligned: number }[] } | null;
-}
 export interface QuickGroup { title: string; priority: 'high' | 'medium' | 'low'; why: string; action: string; tickets: (QuickTicket & { priority: 'high' | 'medium' | 'low' })[] }
 export interface QuickReport {
   generatedAt: string; durationSec: number; baseline: boolean;
-  counts: { sprint: number; newUnread: number; feCandidates: number; myOpen: number };
-  newTickets: QuickNewTicket[]; feCandidates: QuickFeCandidate[];
-  feTeam: { name: string; aligned: number; blocked: number; clients: { name: string; n: number }[]; tickets: { key: string; summary: string }[] }[];
+  counts: { sprint: number; newUnread: number; myOpen: number };
+  newTickets: QuickNewTicket[];
   myTickets: { source: 'ai' | 'rules'; groups: QuickGroup[] };
   notes: string[];
 }
-export interface QuickTeamWork { key: string; url: string; summary: string; clients: string[]; size: QuickSize | null }
+export interface QuickTeamWork { key: string; url: string; summary: string; clients: string[]; status: string }
 export interface QuickTeamMember { name: string; aligned: number; clients: { name: string; n: number }[]; work: QuickTeamWork[] }
+/** A ticket that has a session in the Claude app (titled with the key), or the link Start work returns: the ticket's existing session or a new one. */
+export interface QuickWork { key: string; link: string; title?: string; existing?: boolean }
 export interface QuickStatus {
   running: boolean; lastRunAt: string | null; lastStatus: 'running' | 'ok' | 'failed' | null; lastError: string | null; lastDurationMs: number | null;
   reportReady: boolean; generatedAt: string | null; nextRunAt: string | null; disabled: boolean;
@@ -445,9 +441,16 @@ export interface QuickStatus {
 
 export const quickApi = {
   status: async (): Promise<QuickStatus> => (await apiClient.get('/quick/status')).data.data,
-  /** Who has what, read from the sprint right now: aligned tickets only. */
-  team: async (): Promise<QuickTeamMember[]> => (await apiClient.get('/quick/team')).data.data,
+  /** Who has what: aligned tickets only. The backend keeps the sprint read for 2 minutes; fresh reads it again. */
+  team: async (fresh = false): Promise<{ team: QuickTeamMember[]; fetchedAt: string }> => (await apiClient.get('/quick/team', { params: fresh ? { fresh: 1 } : {} })).data.data,
   report: async (): Promise<{ report: QuickReport | null; status: QuickStatus }> => (await apiClient.get('/quick/report')).data.data,
+  /** The tickets Start work was used for. */
+  work: async (): Promise<QuickWork[]> => (await apiClient.get('/quick/work')).data.data,
+  /** Start work: remembers it and returns the link that opens a new session for the ticket in the Claude app. */
+  startWork: async (key: string): Promise<QuickWork> => {
+    try { return (await apiClient.post(`/quick/work/${encodeURIComponent(key)}`, {})).data.data; }
+    catch (e: any) { throw new Error(e?.response?.data?.error || e?.message || 'Could not start the session'); }
+  },
   /** Run now. Resolves with the new state; a run already going is not an error. */
   run: async (): Promise<QuickStatus> => {
     // An empty JSON body on purpose: in the browser axios drops Content-Type from a POST with no body, and the backend refuses non-JSON (415).

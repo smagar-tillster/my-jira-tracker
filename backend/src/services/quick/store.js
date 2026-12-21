@@ -18,14 +18,6 @@ export const addNew = (keys, at) => {
 export const newRows = () => getDb().prepare('SELECT issue_key AS key, first_seen_at AS firstSeenAt, read_at AS readAt FROM qa_new ORDER BY first_seen_at DESC, issue_key').all();
 export const setRead = (key, read, at) => getDb().prepare('UPDATE qa_new SET read_at = ? WHERE issue_key = ?').run(read ? at : null, key).changes > 0;
 
-// ---- the model's analysis of a ticket, valid until the ticket is edited
-export const getAnalysis = (key, updated) => {
-  const r = getDb().prepare('SELECT json FROM qa_analysis WHERE issue_key = ? AND updated = ?').get(key, String(updated || ''));
-  return r ? parse(r.json) : null;
-};
-export const putAnalysis = (key, updated, obj, at) =>
-  getDb().prepare('INSERT OR REPLACE INTO qa_analysis (issue_key, updated, json, created_at) VALUES (?, ?, ?, ?)').run(key, String(updated || ''), JSON.stringify(obj), at);
-
 // ---- run state and the last report
 const ensureState = () => getDb().prepare('INSERT OR IGNORE INTO qa_state (id) VALUES (1)').run();
 

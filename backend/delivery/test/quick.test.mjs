@@ -1,4 +1,4 @@
-// Quick Analysis: schedule, new-ticket detection, FE team and suggestions, priority, model-answer checks, a whole run, and the routes.
+// Quick Analysis: schedule, new-ticket detection, who has what, Start work, priority, model-answer checks, a whole run, and the routes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -75,35 +75,15 @@ test('new tickets are the ones not seen before; the first run only counts what w
 
 const T = (o) => ({ key: 'NGK-1', summary: 's', status: 'In Development', statusCategory: 'In Progress', assignee: 'Unassigned', client: '', components: [], dueDate: null, releaseDate: 'NA', ...o });
 
-test('team workload counts aligned and blocked tickets per FE member, with their clients and components', () => {
-  const sprint = [T({ key: 'A-1', assignee: 'Ana', client: 'BK-US', components: ['FE', 'Menu'] }), T({ key: 'A-2', assignee: 'Ana', client: 'BK-US' }), T({ key: 'A-3', assignee: 'Ana', status: 'Blocked' }),
-    T({ key: 'A-4', assignee: 'Ana', status: 'Released', statusCategory: 'Done' }), T({ key: 'B-1', assignee: 'Ben', client: 'KFC-MX' }), T({ key: 'X-1', assignee: 'Not FE' })];
-  const w = R.teamWorkload(sprint, ['Ben', 'Ana']);
-  assert.deepEqual(w.map((x) => x.name), ['Ana', 'Ben']);                 // sorted by name
-  assert.equal(w[0].aligned, 2); assert.equal(w[0].blocked, 1);           // done ones count for nothing
-  assert.deepEqual(w[0].clients, { 'BK-US': 2 });
-  assert.deepEqual(w[0].components, { Menu: 1 });                         // FE itself is not listed
-  assert.equal(w[1].aligned, 1);
-});
-
-test('the suggestion is the lightest load, helped by related work, and never the current assignee', () => {
-  const sprint = [
-    ...[1, 2, 3].map((n) => T({ key: `A-${n}`, assignee: 'Ana', client: 'BK-US' })),
-    ...[1, 2].map((n) => T({ key: `B-${n}`, assignee: 'Ben', client: 'KFC-MX' })),
-    ...[1, 2, 3, 4].map((n) => T({ key: `C-${n}`, assignee: 'Cy', client: 'PLK-US' })),
-  ];
-  const w = R.teamWorkload(sprint, ['Ana', 'Ben', 'Cy']);
-  const plain = R.suggestAssignee(T({ client: 'NEW-CLIENT' }), w);
-  assert.equal(plain.name, 'Ben');
-  assert.match(plain.why, /2 aligned tickets \(the lightest load on the team\)/);
-  assert.deepEqual(plain.alternatives.map((a) => a.name), ['Ana', 'Cy']);
-  // Ana holds 3 for BK-US, which is worth up to 3 tickets, so she now outranks Ben (2) for a BK-US ticket
-  const related = R.suggestAssignee(T({ client: 'BK-US' }), w);
-  assert.equal(related.name, 'Ana');
-  assert.match(related.why, /already holds work for BK-US/);
-  assert.equal(R.suggestAssignee(T({ client: 'BK-US' }), w, { exclude: ['Ana', 'Ben'] }).name, 'Cy');
-  assert.equal(R.suggestAssignee(T(), w, { exclude: ['Ana', 'Ben', 'Cy'] }), null);
-  assert.equal(R.suggestAssignee(T(), []), null);
+test('who has what: aligned tickets per FE member with a sprint ticket, most aligned first, ties A to Z', () => {
+  const sprint = [T({ key: 'A-1', assignee: 'Ana', client: 'BK-US' }), T({ key: 'A-2', assignee: 'Ana', client: 'BK-US' }), T({ key: 'A-3', assignee: 'Ana', status: 'Blocked', statusCategory: 'In Progress' }),
+    T({ key: 'A-4', assignee: 'Ana', status: 'Released', statusCategory: 'Done' }), T({ key: 'B-1', assignee: 'Ben', client: 'KFC-MX' }), T({ key: 'C-1', assignee: 'Cy', client: 'KFC-MX' }),
+    T({ key: 'C-2', assignee: 'Cy', client: 'BK-US' }), T({ key: 'C-3', assignee: 'Cy', client: 'BK-US' }), T({ key: 'C-4', assignee: 'Cy', client: 'BK-US' }), T({ key: 'X-1', assignee: 'Not FE' })];
+  const v = R.teamView(sprint, ['Ben', 'Ana', 'Cy', 'Zed']);                          // Zed has nothing in the sprint: left out
+  assert.deepEqual(v.map((m) => [m.name, m.aligned]), [['Cy', 4], ['Ana', 2], ['Ben', 1]]);   // blocked and done count for nothing
+  assert.deepEqual(v[0].clients, [{ name: 'BK-US', n: 3 }, { name: 'KFC-MX', n: 1 }]);
+  assert.deepEqual(v[1].work.map((w) => w.key), ['A-1', 'A-2']);
+  assert.deepEqual(R.teamView(sprint, []), []);
 });
 
 test('priority: due tomorrow or earlier is high, within 3 days or blocked is medium, otherwise low; the earlier of due and release counts', () => {
@@ -131,26 +111,6 @@ test('a ticket weeks overdue is stale: medium, not high, and flagged for a decis
   assert.match(g[0].action, /Re-date or close the 1 that are weeks overdue: A-1/);
 });
 
-test('each suggestion adds load to the person offered, so tickets are spread; bigger tickets weigh more', () => {
-  const w = R.teamWorkload([T({ key: 'A-1', assignee: 'Ana', client: 'X' })], ['Ana', 'Ben', 'Cy']);   // Ana 1, Ben 0, Cy 0
-  const picks = [];
-  for (const size of ['S', 'S', 'L', 'S']) {
-    const s = R.suggestAssignee(T({ client: 'NEW' }), w);
-    picks.push(s.name); R.addPlannedLoad(w, s.name, T({ client: 'NEW' }), size);
-  }
-  // Ben, then Cy (the two free ones). Both now hold work for NEW, which counts for the next NEW ticket, so Ben (name order) takes the third,
-  // an L worth 2. Ben is then at 3, so the fourth goes to Cy. Ana, who has nothing for NEW, is never first.
-  assert.deepEqual(picks, ['Ben', 'Cy', 'Ben', 'Cy']);
-  const load = Object.fromEntries(w.map((x) => [x.name, x.aligned]));
-  assert.deepEqual(load, { Ana: 1, Ben: 3, Cy: 2 });             // S + L = 3 for Ben, S + S = 2 for Cy
-  R.addPlannedLoad(w, 'Nobody', T(), 'S');                       // an unknown name changes nothing
-  assert.equal(w.length, 3);
-  // the reason tells the real load apart from what was only suggested earlier in the same report
-  const again = R.suggestAssignee(T({ client: 'NEW' }), w);
-  assert.equal(again.name, 'Cy');
-  assert.match(again.why, /^Cy: 0 aligned tickets, plus 2 already suggested above/);
-});
-
 test('the fallback grouping is by client, most urgent group first, with a next step', () => {
   const today = at('2026-11-10T12:00:00');
   const g = R.fallbackGroups([T({ key: 'A-1', client: 'BK-US', dueDate: '2026-11-09' }), T({ key: 'A-2', client: 'BK-US' }), T({ key: 'B-1', client: 'KFC-MX', status: 'Blocked' }), T({ key: 'C-1', client: '' })], today);
@@ -161,17 +121,8 @@ test('the fallback grouping is by client, most urgent group first, with a next s
 });
 
 // ---------------------------------------------------------------- model answers
-test('a size answer is kept only for tickets that were asked about, with a valid size', () => {
-  const m = A.parseSizeAnswer({ tickets: [{ key: 'NGK-1', size: 'm', sizeWhy: 'two screens', analysis: 'Change the banner.', areas: ['Menu Banner', 'cart'] }, { key: 'NGK-9', size: 'S' }, { key: 'NGK-2', size: 'HUGE' }, { key: 'NGK-1', size: 'XL' }] }, ['NGK-1', 'NGK-2']);
-  assert.deepEqual([...m.keys()], ['NGK-1', 'NGK-2']);
-  assert.equal(m.get('NGK-1').size, 'M');                             // the first answer for a key wins
-  assert.deepEqual(m.get('NGK-1').areas, ['menu-banner', 'cart']);
-  assert.equal(m.get('NGK-2').size, null);
-  assert.equal(A.parseSizeAnswer(null, ['NGK-1']).size, 0);
-});
-
 test('what goes to the model is scrubbed of secrets and card numbers', () => {
-  const input = A.buildSizeInput([{ key: 'NGK-1', summary: 's', description: 'key AKIAABCDEFGHIJKLMNOP and card 4111 1111 1111 1111', issueType: 'Story', status: 'To Do' }]);
+  const input = A.buildGroupInput([T({ key: 'NGK-1', summary: 's', description: 'key AKIAABCDEFGHIJKLMNOP and card 4111 1111 1111 1111', issueType: 'Story', status: 'To Do' })], at('2026-11-10T12:00:00'));
   assert.ok(!input.includes('AKIA') && !input.includes('4111'));
 });
 
@@ -192,11 +143,8 @@ test('model groups are checked: unknown keys dropped, duplicates kept once, forg
 // ---------------------------------------------------------------- a whole run
 const J = (o) => ({ id: o.key, issueType: 'Story', description: '', url: `https://j/${o.key}`, created: '2026-10-01T10:00:00.000-0700', updated: '2026-11-09T10:00:00.000-0700', ...T(o), ...o });
 const NOW = at('2026-11-10T09:00:00');
-const sizeAnswer = (keys) => JSON.stringify({ tickets: keys.map((key) => ({ key, size: 'M', sizeWhy: 'two screens', analysis: `Analysis of ${key}.`, areas: ['menu'] })) });
-const fakeClaude = (log, { groups } = {}) => async ({ prompt, input }) => {
-  const isSize = prompt.startsWith('You help a front-end');
-  log.push(isSize ? 'size' : 'group');
-  if (isSize) return { ok: true, text: sizeAnswer(JSON.parse(input).map((t) => t.key)) };
+const fakeClaude = (log, { groups } = {}) => async ({ input }) => {
+  log.push('group');
   const keys = JSON.parse(input).tickets.map((t) => t.key);
   return { ok: true, text: JSON.stringify({ groups: groups || [{ title: 'Everything mine', priority: 'low', why: 'w', action: 'do it', keys }] }) };
 };
@@ -214,20 +162,7 @@ const mineBase = () => [
 ];
 const go = (over = {}) => runQuickAnalysis({ fetchSprint: async () => sprintBase(), fetchMine: async () => mineBase(), feMembers: ['Ana', 'Ben'], claude: fakeClaude([]), now: () => NOW, ...over });
 
-test('a new ticket that is already done is not offered, and FE suggestions are spread over the team', async () => {
-  reset();
-  const sprint = [...sprintBase(), J({ key: 'S-6', assignee: 'Unassigned', client: 'ZZ', status: 'Released', statusCategory: 'Done', created: '2026-11-09T12:00:00.000-0700' }),
-    ...[7, 8, 9, 10].map((n) => J({ key: `S-${n}`, assignee: 'Unassigned', client: 'NEWCLIENT', components: ['FE'], created: '2026-11-09T12:00:00.000-0700' }))];
-  const { report } = await go({ fetchSprint: async () => sprint });
-  assert.ok(!report.newTickets.some((t) => t.key === 'S-6'));                           // released: nothing to review
-  const names = report.feCandidates.filter((c) => c.origin === 'new').map((c) => c.suggestion.name);
-  assert.ok(new Set(names).size >= 2, `suggestions should not all go to one person: ${names}`);
-  const team = Object.fromEntries(report.feTeam.map((m) => [m.name, m.aligned]));
-  assert.deepEqual(team, { Ana: 1, Ben: 1 });                                          // the team table still shows the real load, not the planned one
-  reset();
-});
-
-test('a first run: baseline, new tickets, FE candidates with size and a suggestion, and my tickets in groups', async () => {
+test('a first run: baseline, new tickets, and my tickets in groups', async () => {
   reset();
   const log = [];
   const { ok, report } = await go({ claude: fakeClaude(log) });
@@ -235,14 +170,8 @@ test('a first run: baseline, new tickets, FE candidates with size and a suggesti
   assert.equal(report.baseline, true);
   assert.deepEqual(report.newTickets.map((t) => t.key).sort(), ['S-3', 'S-4']);        // the two created recently, not the old ones
   assert.ok(report.notes.some((n) => /First run/.test(n)));
-  assert.deepEqual(report.feCandidates.map((c) => [c.key, c.origin]), [['S-3', 'new'], ['M-1', 'mine']]);   // new FE first, then my own FE ticket
-  const s3 = report.feCandidates[0];
-  assert.equal(s3.size, 'M'); assert.equal(s3.analysis, 'Analysis of S-3.');
-  assert.equal(s3.suggestion.name, 'Ana');                                              // BK-US work: Ana holds a BK-US ticket, Ben's load is the same
-  assert.deepEqual(report.feTeam.map((m) => [m.name, m.aligned]), [['Ana', 1], ['Ben', 1]]);
   assert.equal(report.myTickets.source, 'ai');
   assert.deepEqual(report.myTickets.groups.map((g) => [g.title, g.priority, g.tickets.map((t) => t.key)]), [['Everything mine', 'high', ['M-1', 'M-2']]]);   // M-3 is done; priority raised by M-1's overdue date
-  assert.deepEqual(log.filter((l) => l === 'size').length, 1);                         // one batch
   assert.equal(log.filter((l) => l === 'group').length, 1);
   assert.equal(store.getState().lastStatus, 'ok');
 });
@@ -250,10 +179,9 @@ test('a first run: baseline, new tickets, FE candidates with size and a suggesti
 test('a second run with nothing changed makes no model call at all', async () => {
   const log = [];
   const { report } = await go({ claude: fakeClaude(log), now: () => new Date(NOW.getTime() + 15 * 60000) });
-  assert.deepEqual(log, []);                                                            // analysis and grouping are both cached
+  assert.deepEqual(log, []);                                                            // grouping is cached
   assert.equal(report.baseline, false);
   assert.deepEqual(report.newTickets.map((t) => t.key).sort(), ['S-3', 'S-4']);        // still unread, so still listed
-  assert.equal(report.feCandidates.length, 2);
   assert.equal(report.myTickets.source, 'ai');
 });
 
@@ -264,8 +192,7 @@ test('a ticket marked read is skipped from then on, and drops out of the FE cand
   const { report } = await go({ fetchSprint: async () => sprint, claude: fakeClaude(log), now: () => new Date(NOW.getTime() + 30 * 60000) });
   assert.deepEqual(report.newTickets.map((t) => [t.key, t.read]).sort(), [['S-3', true], ['S-4', false], ['S-5', false]]);
   assert.equal(report.counts.newUnread, 2);
-  assert.deepEqual(report.feCandidates.map((c) => c.key), ['S-5', 'M-1']);             // S-3 is read: gone from the new FE ones
-  assert.deepEqual(log, ['size']);                                                      // only S-5 needed analysis; grouping unchanged
+  assert.deepEqual(log, []);                                                            // grouping unchanged
   // S-3 is now just one of my own tickets only if assigned to me; it is not, so it is in no list but the read one
 });
 
@@ -280,53 +207,24 @@ test('a done ticket is shown nowhere, even if it was marked read or is in a repo
   // a stored report from before the move: the service filters it when it is read
   const stored = store.getState().report;
   stored.newTickets.push({ ...stored.newTickets[0], key: 'S-12', bucket: 'done', read: true });
-  stored.feCandidates.push({ ...stored.feCandidates[0], key: 'S-13', bucket: 'done' });
   stored.myTickets.groups[0].tickets.push({ ...stored.myTickets.groups[0].tickets[0], key: 'S-14', bucket: 'done' });
   store.finishRun({ status: 'ok', durationMs: 1, report: stored });
   const svc = createQuickService({ run: async () => {}, deps: () => ({}), now: () => NOW, cfgOf: () => ({ schedule: R.DEFAULT_SCHEDULE, disabled: false }) });
   const shown = svc.currentReport();
-  const keys = [...shown.newTickets, ...shown.feCandidates, ...shown.myTickets.groups.flatMap((g) => g.tickets)].map((t) => t.key);
+  const keys = [...shown.newTickets, ...shown.myTickets.groups.flatMap((g) => g.tickets)].map((t) => t.key);
   assert.ok(!keys.some((k) => ['S-11', 'S-12', 'S-13', 'S-14'].includes(k)), keys.join(','));
   assert.equal(shown.counts.newUnread, shown.newTickets.filter((t) => !t.read).length);
   reset();
 });
 
-test('when the model fails the run still finishes, with plain analysis, rule-based groups and a note', async () => {
+test('when the model fails the run still finishes, with rule-based groups and a note', async () => {
   reset();
   const { ok, report } = await go({ claude: async () => ({ ok: false, reason: 'not logged in' }) });
   assert.equal(ok, true);
-  assert.equal(report.feCandidates[0].size, null);
   assert.equal(report.myTickets.source, 'rules');
   assert.equal(report.myTickets.groups[0].title, 'BK-US');
-  assert.ok(report.notes.some((n) => /could not be written/.test(n) && /not logged in/.test(n)));
   assert.ok(report.notes.some((n) => /grouped by client and date only/.test(n)));
   assert.equal(store.getState().groupHash, null);                                       // a rule fallback is not cached: the model is tried again next time
-});
-
-test('the FE team is who the FE Team button shows: flagged members with a ticket in the sprint, and the page says who was left out', async () => {
-  reset();
-  const { report } = await go({ feMembers: ['Ana', 'Ben', 'Zed', 'Quinn'] });                // Zed and Quinn have nothing in the sprint
-  assert.deepEqual(report.feTeam.map((m) => m.name), ['Ana', 'Ben']);
-  assert.ok(report.feCandidates.every((c) => !c.suggestion || ['Ana', 'Ben'].includes(c.suggestion.name)));
-  assert.ok(report.notes.some((n) => /2 FE Team members have no ticket in this sprint and are not offered work \(Zed, Quinn\)/.test(n)));
-  const one = await go({ feMembers: ['Ana', 'Zed'] });
-  assert.ok(one.report.notes.some((n) => /1 FE Team member has no ticket in this sprint and is not offered work \(Zed\)/.test(n)));
-  const none = await go({ feMembers: ['Zed'] });
-  assert.equal(none.report.feCandidates[0].suggestion, null);
-  assert.ok(none.report.notes.some((n) => /Nobody on the FE Team list has a ticket in this sprint/.test(n)));
-  reset();
-});
-
-test('with no FE team set there is no suggestion and the page is told why; a Jira failure marks the run failed', async () => {
-  reset();
-  const { report } = await go({ feMembers: [] });
-  assert.equal(report.feCandidates[0].suggestion, null);
-  assert.ok(report.notes.some((n) => /No FE team members/.test(n)));
-  const bad = await go({ fetchMine: async () => { throw new Error('Jira said no'); } });
-  assert.deepEqual(bad, { ok: false, error: 'Jira said no' });
-  const s = store.getState();
-  assert.equal(s.lastStatus, 'failed'); assert.equal(s.lastError, 'Jira said no');
-  assert.ok(s.report);                                                                  // the previous report is kept
 });
 
 test('view() keeps only what the page needs and scrubs the description', () => {
@@ -389,7 +287,6 @@ test('the routes: report, Run now, marking read, and the bell count that clears 
     const rep = (await call(server, 'GET', '/api/quick/report')).json.data.report;
     assert.equal(rep.newTickets.find((t) => t.key === 'S-3').read, true);
     assert.equal(rep.counts.newUnread, 1);
-    assert.ok(!rep.feCandidates.some((c) => c.key === 'S-3'));          // the read ticket left the FE list at once
     assert.equal((await call(server, 'PUT', '/api/quick/new/S-3/read', { read: false })).status, 200);   // and can be marked unread again
     assert.equal((await call(server, 'PUT', '/api/quick/new/NOPE-1/read', { read: true })).status, 404);
     assert.equal((await call(server, 'PUT', '/api/quick/new/not-a-key/read', { read: true })).status, 400);
@@ -410,4 +307,89 @@ test('Run now needs a JSON request: a POST with no content type is refused (415)
     assert.equal((await fetch(base, { method: 'POST' })).status, 415);
     assert.equal((await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 202);
   } finally { server.close(); }
+});
+
+// ---------------------------------------------------------------- Start work
+const W = await import('../../src/services/quick/work.js');
+
+test('Start work: the link opens a new app session with only /mydev and the key, in the configured folder', () => {
+  const link = W.newSessionLink('NGK-123', { cwd: '/Users/me/My Repos' });
+  assert.equal(link, 'claude://code/new?q=%2Fmydev%20NGK-123&folder=%2FUsers%2Fme%2FMy%20Repos');
+  const u = new URL(link);
+  assert.equal(u.searchParams.get('q'), '/mydev NGK-123'); assert.equal(u.searchParams.get('folder'), '/Users/me/My Repos');
+  for (const bad of ['', 'ngk-1', 'NGK-1; rm -rf /', '$(x)-1', 'NGK']) assert.throws(() => W.newSessionLink(bad, { cwd: '/x' }), /Not a ticket key/);
+});
+
+const mkApp = (files) => {
+  const root = fs.mkdtempSync(path.join(tmp, 'app-'));
+  fs.mkdirSync(path.join(root, 'acct', 'ws'), { recursive: true });
+  for (const [id, d] of Object.entries(files)) fs.writeFileSync(path.join(root, 'acct', 'ws', `local_${id}.json`), JSON.stringify({ sessionId: `local_${id}`, ...d }));
+  return root;
+};
+
+test('Start work: sessions in the app are found by their title (the ticket key), newest first, archived ones ignored', () => {
+  const root = mkApp({
+    a1: { title: 'NGK-5', lastActivityAt: 100 }, a2: { title: 'NGK-5 table wording', lastActivityAt: 300 }, a3: { title: 'NGK-5', lastActivityAt: 900, isArchived: true },
+    a4: { title: 'Config updates', lastActivityAt: 5 }, a5: { title: 'NGK-77', lastActivityAt: 1 }, a6: { title: 'Fix for NGK-9', lastActivityAt: 1 },
+  });
+  fs.writeFileSync(path.join(root, 'acct', 'ws', 'local_bad.json'), '{not json');
+  const m = W.appSessions(root, { maxAgeMs: 0 });
+  assert.deepEqual([...m.keys()].sort(), ['NGK-5', 'NGK-77']);
+  assert.equal(m.get('NGK-5').link, 'claude://claude.ai/epitaxy/local_a2');          // the newest that is not archived
+  assert.equal(W.appSessions(path.join(tmp, 'nowhere'), { maxAgeMs: 0 }).size, 0);                     // no app folder: nothing found, no error
+});
+
+test('Start work: a changed session file is read again, an unchanged one is not, and a deleted one is forgotten', () => {
+  const root = mkApp({ c1: { title: 'NGK-8', lastActivityAt: 1 } });
+  const file = path.join(root, 'acct', 'ws', 'local_c1.json');
+  const get = () => W.appSessions(root, { maxAgeMs: 0 }).get('NGK-8');
+  assert.equal(get().title, 'NGK-8');
+  fs.writeFileSync(file, JSON.stringify({ sessionId: 'local_c1', title: 'NGK-8 renamed here', lastActivityAt: 2 }));   // a different size: read again
+  assert.equal(get().title, 'NGK-8 renamed here');
+  fs.writeFileSync(file, JSON.stringify({ sessionId: 'local_c1', title: 'NGK-8 renamed here', lastActivityAt: 2, isArchived: true }));
+  assert.equal(get(), undefined);                                                    // archived now: no longer offered
+  fs.rmSync(file);
+  assert.equal(get(), undefined);
+});
+
+test('Start work: goes to the ticket\'s session when the app has one, otherwise opens a new one', async () => {
+  const root = mkApp({ s1: { title: 'NGK-5', lastActivityAt: 1 } });
+  const work = { appSessions: () => W.appSessions(root, { maxAgeMs: 0 }), newSessionLink: (k) => W.newSessionLink(k, { cwd: '/x' }) };
+  const svc = createQuickService({ run: async () => {}, deps: () => ({}), now: () => NOW, cfgOf: () => ({ schedule: R.DEFAULT_SCHEDULE, disabled: false }), work });
+  assert.deepEqual(await svc.startWork('NGK-5'), { key: 'NGK-5', link: 'claude://claude.ai/epitaxy/local_s1', existing: true });
+  const fresh = await svc.startWork('NGK-6');
+  assert.equal(fresh.existing, false); assert.match(fresh.link, /^claude:\/\/code\/new\?q=%2Fmydev%20NGK-6/);
+  assert.deepEqual((await svc.workList()).map((w) => w.key), ['NGK-5']);
+  await assert.rejects(svc.startWork('nope'), /Not a ticket key/);
+});
+
+test('Start work routes: 201 with the link, 400 for a bad key', async () => {
+  const work = { appSessions: () => new Map(), newSessionLink: (k) => W.newSessionLink(k, { cwd: '/x' }) };
+  const svc = createQuickService({ run: async () => {}, deps: () => ({}), now: () => NOW, cfgOf: () => ({ schedule: R.DEFAULT_SCHEDULE, disabled: false }), work });
+  const { default: express } = await import('express');
+  const app = express(); app.use(express.json()); app.use('/api', createQuickRouter({ service: svc }));
+  const server = http.createServer(app); await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const ok = await call(server, 'POST', '/api/quick/work/ngk-7', {});
+    assert.equal(ok.status, 201); assert.match(ok.json.data.link, /mydev%20NGK-7/);
+    assert.equal((await call(server, 'POST', '/api/quick/work/not-a-key', {})).status, 400);
+    assert.deepEqual((await call(server, 'GET', '/api/quick/work')).json.data, []);
+  } finally { server.close(); }
+});
+
+test('the FE team panel reuses the sprint read for 2 minutes, shares overlapping reads, and reads again when asked or when a run happens', async () => {
+  reset();
+  let reads = 0; let clock = NOW.getTime();
+  const sprint = [J({ key: 'T-1', assignee: 'Ana', client: 'BK-US' }), J({ key: 'T-2', assignee: 'Ben', client: 'KFC-MX' })];
+  const deps = () => ({ fetchSprint: async () => { reads += 1; await new Promise((r) => setTimeout(r, 5)); return sprint; }, fetchMine: async () => [], feMembers: ['Ana', 'Ben'] });
+  const svc = createQuickService({ run: async (d) => { await d.fetchSprint(); }, deps, now: () => new Date(clock), cfgOf: () => ({ schedule: R.DEFAULT_SCHEDULE, disabled: false }) });
+  const [a, b] = await Promise.all([svc.team(), svc.team()]);                       // two at once: one read
+  assert.equal(reads, 1); assert.deepEqual(a.team.map((m) => m.name), ['Ana', 'Ben']); assert.equal(b.fetchedAt, a.fetchedAt);
+  await svc.team(); assert.equal(reads, 1);                                          // reused
+  clock += 119000; await svc.team(); assert.equal(reads, 1);                         // just inside 2 minutes
+  clock += 2000; await svc.team(); assert.equal(reads, 2);                           // past 2 minutes: read again
+  await svc.team({ fresh: true }); assert.equal(reads, 3);                           // asked for fresh
+  svc.runNow(); for (let i = 0; i < 100 && svc.isRunning(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(reads, 4);                                                            // a run always reads fresh ...
+  await svc.team(); assert.equal(reads, 4);                                          // ... and the panel then reuses it
 });

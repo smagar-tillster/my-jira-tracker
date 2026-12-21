@@ -2,7 +2,7 @@
 // grouped in the Additional Filters popover, how many are on, whether anything at all is filtered (what Clear Filters shows for), and the button colors
 // (gray when off, blue when on, the same as the selected "All" source button).
 
-export type QuickKey = 'important' | 'myDay' | 'urgent' | 'attention' | 'noDueDate' | 'noSubtasks' | 'feTeam' | 'unassigned';
+export type QuickKey = 'important' | 'myDay' | 'urgent' | 'attention' | 'noDueDate' | 'noSubtasks' | 'feTeam' | 'unassigned' | 'claude';
 export type QuickState = Record<QuickKey, boolean>;
 
 export interface QuickFilter { key: QuickKey; icon: string; label: string; title?: string }
@@ -17,18 +17,19 @@ export const QUICK_FILTERS: Record<QuickKey, QuickFilter> = {
   noSubtasks: { key: 'noSubtasks', icon: '📋', label: 'No Sub tasks' },
   feTeam:     { key: 'feTeam',     icon: '👥', label: 'FE Team' },
   unassigned: { key: 'unassigned', icon: '🙋', label: 'Unassigned', title: 'Tickets nobody is assigned to' },
+  claude:     { key: 'claude',     icon: '💬', label: 'In Claude', title: 'Tickets that have a session in the Claude app' },
 };
 
 /** The popover's lines, in order: two buttons to a line. */
-export const QUICK_ROWS: QuickKey[][] = [['important', 'myDay'], ['urgent', 'attention'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned']];
+export const QUICK_ROWS: QuickKey[][] = [['important', 'myDay'], ['urgent', 'attention'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned'], ['claude']];
 
-export const EMPTY_QUICK: QuickState = { important: false, myDay: false, urgent: false, attention: false, noDueDate: false, noSubtasks: false, feTeam: false, unassigned: false };
+export const EMPTY_QUICK: QuickState = { important: false, myDay: false, urgent: false, attention: false, noDueDate: false, noSubtasks: false, feTeam: false, unassigned: false, claude: false };
 
 /** How many quick filters are on. */
 export const quickCount = (state: QuickState): number => (Object.keys(EMPTY_QUICK) as QuickKey[]).filter((k) => state[k]).length;
 
-/** "Additional Filters", or "Additional Filters (3)" when three are on. */
-export const additionalLabel = (count: number): string => (count > 0 ? `Additional Filters (${count})` : 'Additional Filters');
+/** "Filters", or "Filters (3)" when three are on. */
+export const additionalLabel = (count: number): string => (count > 0 ? `Filters (${count})` : 'Filters');
 
 /** How many filters are in use: each dropdown or status choice, the search box if it has text, and each quick filter that is on. */
 export const activeFilterCount = ({ filters, searchTerm, quick }: { filters: Record<string, unknown>; searchTerm: string; quick: QuickState }): number =>
