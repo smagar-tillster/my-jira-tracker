@@ -62,3 +62,17 @@ test('history older than six months is dropped, newer and unread rows stay', () 
   assert.deepEqual(db.prepare('SELECT summary FROM tenant_changes').all().map((r) => r.summary), ['new']);
   assert.deepEqual(db.prepare('SELECT issue_key FROM qa_new').all().map((r) => r.issue_key), ['NGK-10']);   // the old read mark went, the unread one stays
 });
+
+test('a state file replaced under the open connection (a sync client) is opened again, and writes land in the new file', () => {
+  const f = path.join(stateDir, 'tracker-state.db');
+  db.prepare("INSERT OR IGNORE INTO issue_important (issue_key) VALUES ('NGK-77')").run();
+  const before = D.getDb();
+  // what a sync client does: put a different file at the same path (new inode)
+  fs.copyFileSync(f, `${f}.new`); fs.renameSync(`${f}.new`, f);
+  const after = D.getDb();
+  assert.notEqual(after, before);                                                       // reopened
+  after.prepare("INSERT OR IGNORE INTO issue_important (issue_key) VALUES ('NGK-78')").run();   // would throw "readonly database" on the old connection
+  const check = new Database(f, { readonly: true });
+  assert.ok(check.prepare("SELECT 1 FROM issue_important WHERE issue_key = 'NGK-78'").get());
+  check.close();
+});

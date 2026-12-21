@@ -28,9 +28,14 @@ export const paths = () => ({
 });
 
 let _db = null;
+let _stateId = null;        // device and inode of the state file when it was opened: a sync client (OneDrive) can replace the file under an open connection
 let _freshState = false;   // the state file did not exist when this connection opened: the one moment an older tracker.db is copied in
 
+const fileId = (f) => { try { const st = fs.statSync(f); return `${st.dev}:${st.ino}`; } catch { return null; } };
+
 export function getDb() {
+  // the state file was replaced or removed while we held it open (SQLITE_READONLY_DBMOVED): open it again, so the next write goes to the file that is there now
+  if (_db && _stateId !== fileId(paths().state)) { const keep = _freshState; closeDb(); _freshState = keep; }
   if (!_db) {
     const p = paths();
     fs.mkdirSync(path.dirname(p.cache), { recursive: true });
@@ -42,12 +47,13 @@ export function getDb() {
     _db.prepare('ATTACH DATABASE ? AS state').run(p.state);
     _db.pragma('state.journal_mode = DELETE');   // one file: nothing for a sync client to catch half-written
     _db.pragma('foreign_keys = ON');
+    _stateId = fileId(p.state);
   }
   return _db;
 }
 
 /** Closes the connection (tests and shutdown). The next getDb() opens again. */
-export function closeDb() { _freshState = false; if (_db) { try { _db.close(); } catch { /* already closed */ } _db = null; } }
+export function closeDb() { _stateId = null; _freshState = false; if (_db) { try { _db.close(); } catch { /* already closed */ } _db = null; } }
 
 const tableOf = (stmt) => (/(?:CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS|\bON)\s+(\w+)/i.exec(stmt) || [])[1];
 /** Runs schema statements, putting the ones for state tables into the state file. */

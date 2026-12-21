@@ -29,7 +29,7 @@ export const syncArgs = (prefix, dir) => [
 export const retryIo = async (fn, tries = 4, waitMs = 1500) => {
   for (let i = 1; ; i += 1) {
     try { return await fn(); } catch (e) {
-      if (i >= tries || !/disk I\/O error|SQLITE_IOERR|database is locked|SQLITE_BUSY/i.test(`${e.code || ''} ${e.message}`)) throw e;
+      if (i >= tries || !/disk I\/O error|SQLITE_IOERR|database is locked|SQLITE_BUSY|readonly database|SQLITE_READONLY/i.test(`${e.code || ''} ${e.message}`)) throw e;
       await new Promise((r) => setTimeout(r, waitMs * i));
     }
   }
