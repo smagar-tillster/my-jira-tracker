@@ -12,7 +12,6 @@ process.env.NGK_DATA_DIR = tmp;
 const { initDb, getDb } = await import('../../src/db/database.js');
 initDb();
 const R = await import('../../src/services/quick/rules.js');
-const A = await import('../../src/services/quick/ai.js');
 const store = await import('../../src/services/quick/store.js');
 const { runQuickAnalysis, view } = await import('../../src/services/quick/runner.js');
 const { createQuickService } = await import('../../src/services/quick/service.js');
@@ -120,34 +119,9 @@ test('the fallback grouping is by client, most urgent group first, with a next s
   assert.match(g[1].action, /blocks B-1/);
 });
 
-// ---------------------------------------------------------------- model answers
-test('what goes to the model is scrubbed of secrets and card numbers', () => {
-  const input = A.buildGroupInput([T({ key: 'NGK-1', summary: 's', description: 'key AKIAABCDEFGHIJKLMNOP and card 4111 1111 1111 1111', issueType: 'Story', status: 'To Do' })], at('2026-11-10T12:00:00'));
-  assert.ok(!input.includes('AKIA') && !input.includes('4111'));
-});
-
-test('model groups are checked: unknown keys dropped, duplicates kept once, forgotten keys placed, priority never below the dates', () => {
-  const today = at('2026-11-10T12:00:00');
-  const tickets = [T({ key: 'A-1', dueDate: '2026-11-09' }), T({ key: 'A-2' }), T({ key: 'A-3' }), T({ key: 'A-4', status: 'Blocked' })];
-  const g = A.resolveGroups({ groups: [
-    { title: 'Banner work', priority: 'low', why: 'w', action: 'a', keys: ['a-1', 'NOPE-1', 'A-2'] },     // contains an overdue ticket: cannot stay low
-    { title: 'More', priority: 'whatever', keys: ['A-2', 'A-3'] },                                       // A-2 is already placed
-  ] }, tickets, today);
-  // ordered by priority: the group with the overdue ticket first, then the one holding the blocked ticket (medium), then the rest
-  assert.deepEqual(g.map((x) => [x.title, x.priority, x.keys]), [['Banner work', 'high', ['A-1', 'A-2']], ['Everything else', 'medium', ['A-4']], ['More', 'low', ['A-3']]]);
-  assert.equal(A.resolveGroups({ groups: [] }, tickets, today), null);
-  assert.equal(A.resolveGroups({ groups: [{ title: 'x', keys: ['ZZ-1'] }] }, tickets, today), null);
-  assert.equal(A.resolveGroups('nope', tickets, today), null);
-});
-
 // ---------------------------------------------------------------- a whole run
 const J = (o) => ({ id: o.key, issueType: 'Story', description: '', url: `https://j/${o.key}`, created: '2026-10-01T10:00:00.000-0700', updated: '2026-11-09T10:00:00.000-0700', ...T(o), ...o });
 const NOW = at('2026-11-10T09:00:00');
-const fakeClaude = (log, { groups } = {}) => async ({ input }) => {
-  log.push('group');
-  const keys = JSON.parse(input).tickets.map((t) => t.key);
-  return { ok: true, text: JSON.stringify({ groups: groups || [{ title: 'Everything mine', priority: 'low', why: 'w', action: 'do it', keys }] }) };
-};
 
 const sprintBase = () => [
   J({ key: 'S-1', assignee: 'Ana', client: 'BK-US', created: '2026-10-01T10:00:00.000-0700' }),
@@ -160,39 +134,33 @@ const mineBase = () => [
   J({ key: 'M-2', assignee: 'Me', client: 'BK-US' }),
   J({ key: 'M-3', assignee: 'Me', status: 'Released', statusCategory: 'Done' }),
 ];
-const go = (over = {}) => runQuickAnalysis({ fetchSprint: async () => sprintBase(), fetchMine: async () => mineBase(), feMembers: ['Ana', 'Ben'], claude: fakeClaude([]), now: () => NOW, ...over });
+const go = (over = {}) => runQuickAnalysis({ fetchSprint: async () => sprintBase(), fetchMine: async () => mineBase(), feMembers: ['Ana', 'Ben'], now: () => NOW, ...over });
 
 test('a first run: baseline, new tickets, and my tickets in groups', async () => {
   reset();
-  const log = [];
-  const { ok, report } = await go({ claude: fakeClaude(log) });
+  const { ok, report } = await go();
   assert.equal(ok, true);
   assert.equal(report.baseline, true);
   assert.deepEqual(report.newTickets.map((t) => t.key).sort(), ['S-3', 'S-4']);        // the two created recently, not the old ones
   assert.ok(report.notes.some((n) => /First run/.test(n)));
-  assert.equal(report.myTickets.source, 'ai');
-  assert.deepEqual(report.myTickets.groups.map((g) => [g.title, g.priority, g.tickets.map((t) => t.key)]), [['Everything mine', 'high', ['M-1', 'M-2']]]);   // M-3 is done; priority raised by M-1's overdue date
-  assert.equal(log.filter((l) => l === 'group').length, 1);
+  assert.equal(report.myTickets.source, 'rules');                                       // rules only: no model is used
+  assert.deepEqual(report.myTickets.groups.map((g) => [g.title, g.priority, g.tickets.map((t) => t.key)]), [['BK-US', 'high', ['M-1', 'M-2']]]);   // M-3 is done; priority raised by M-1's overdue date
   assert.equal(store.getState().lastStatus, 'ok');
 });
 
-test('a second run with nothing changed makes no model call at all', async () => {
-  const log = [];
-  const { report } = await go({ claude: fakeClaude(log), now: () => new Date(NOW.getTime() + 15 * 60000) });
-  assert.deepEqual(log, []);                                                            // grouping is cached
+test('a second run with nothing changed gives the same lists', async () => {
+  const { report } = await go({ now: () => new Date(NOW.getTime() + 15 * 60000) });
   assert.equal(report.baseline, false);
   assert.deepEqual(report.newTickets.map((t) => t.key).sort(), ['S-3', 'S-4']);        // still unread, so still listed
-  assert.equal(report.myTickets.source, 'ai');
+  assert.equal(report.myTickets.source, 'rules');
 });
 
 test('a ticket marked read is skipped from then on, and drops out of the FE candidates; a new one is analyzed alone', async () => {
   assert.equal(store.setRead('S-3', true, NOW.toISOString()), true);
-  const log = [];
   const sprint = [...sprintBase(), J({ key: 'S-5', assignee: 'Unassigned', client: 'KFC-MX', components: ['FE'], created: '2026-11-10T08:00:00.000-0700' })];
-  const { report } = await go({ fetchSprint: async () => sprint, claude: fakeClaude(log), now: () => new Date(NOW.getTime() + 30 * 60000) });
+  const { report } = await go({ fetchSprint: async () => sprint, now: () => new Date(NOW.getTime() + 30 * 60000) });
   assert.deepEqual(report.newTickets.map((t) => [t.key, t.read]).sort(), [['S-3', true], ['S-4', false], ['S-5', false]]);
   assert.equal(report.counts.newUnread, 2);
-  assert.deepEqual(log, []);                                                            // grouping unchanged
   // S-3 is now just one of my own tickets only if assigned to me; it is not, so it is in no list but the read one
 });
 
@@ -215,16 +183,6 @@ test('a done ticket is shown nowhere, even if it was marked read or is in a repo
   assert.ok(!keys.some((k) => ['S-11', 'S-12', 'S-13', 'S-14'].includes(k)), keys.join(','));
   assert.equal(shown.counts.newUnread, shown.newTickets.filter((t) => !t.read).length);
   reset();
-});
-
-test('when the model fails the run still finishes, with rule-based groups and a note', async () => {
-  reset();
-  const { ok, report } = await go({ claude: async () => ({ ok: false, reason: 'not logged in' }) });
-  assert.equal(ok, true);
-  assert.equal(report.myTickets.source, 'rules');
-  assert.equal(report.myTickets.groups[0].title, 'BK-US');
-  assert.ok(report.notes.some((n) => /grouped by client and date only/.test(n)));
-  assert.equal(store.getState().groupHash, null);                                       // a rule fallback is not cached: the model is tried again next time
 });
 
 test('view() keeps only what the page needs and scrubs the description', () => {
@@ -263,7 +221,7 @@ test('the scheduler runs when due, never twice at once, and not outside working 
 test('the routes: report, Run now, marking read, and the bell count that clears once the page is opened', async () => {
   reset();
   let openGate; const gate = new Promise((r) => { openGate = r; });          // holds the run open so a second request can be refused
-  const svc = createQuickService({ run: async (d) => { await gate; return runQuickAnalysis({ ...d, fetchSprint: async () => sprintBase(), fetchMine: async () => mineBase(), feMembers: ['Ana', 'Ben'], claude: fakeClaude([]) }); }, deps: (now) => ({ now }), now: () => NOW, cfgOf: () => ({ schedule: R.DEFAULT_SCHEDULE, disabled: false, models: { size: 'h', group: 's' }, batch: 10, timeoutMs: 1000, readKeepDays: 14 }) });
+  const svc = createQuickService({ run: async (d) => { await gate; return runQuickAnalysis({ ...d, fetchSprint: async () => sprintBase(), fetchMine: async () => mineBase(), feMembers: ['Ana', 'Ben'] }); }, deps: (now) => ({ now }), now: () => NOW, cfgOf: () => ({ schedule: R.DEFAULT_SCHEDULE, disabled: false, readKeepDays: 14 }) });
   const { default: express } = await import('express');
   const app = express(); app.use(express.json()); app.use('/api', createQuickRouter({ service: svc }));
   const server = http.createServer(app); await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -392,4 +350,17 @@ test('the FE team panel reuses the sprint read for 2 minutes, shares overlapping
   svc.runNow(); for (let i = 0; i < 100 && svc.isRunning(); i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(reads, 4);                                                            // a run always reads fresh ...
   await svc.team(); assert.equal(reads, 4);                                          // ... and the panel then reuses it
+});
+
+test('a run that hits a database I/O error is tried again, and one that keeps failing says why on the page', async () => {
+  reset();
+  let calls = 0;
+  const ok = createQuickService({ run: async () => { calls += 1; if (calls < 3) throw new Error('disk I/O error'); return { ok: true }; }, deps: () => ({ fetchSprint: async () => [] }), now: () => NOW, cfgOf: () => ({ schedule: R.DEFAULT_SCHEDULE, disabled: false }) });
+  assert.equal(ok.runNow(), true);
+  for (let i = 0; i < 600 && ok.isRunning(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(calls, 3); assert.equal(ok.status().lastStatus === 'failed', false);       // the third try worked
+  const bad = createQuickService({ run: async () => { throw new Error('disk I/O error'); }, deps: () => ({}), now: () => NOW, cfgOf: () => ({ schedule: R.DEFAULT_SCHEDULE, disabled: false }) });
+  bad.runNow();
+  for (let i = 0; i < 1500 && bad.isRunning(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(bad.status().lastStatus, 'failed'); assert.match(bad.status().lastError, /disk I\/O error/);
 });

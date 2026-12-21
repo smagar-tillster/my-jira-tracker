@@ -6,6 +6,7 @@ import * as store from './store.js';
 import { runQuickAnalysis, quickConfig } from './runner.js';
 import { isDue, nextRunAt, teamView } from './rules.js';
 import * as workApi from './work.js';
+import { retryIo } from '../tenants/s3sync.js';
 
 const sprintFilter = () => process.env.JIRA_FILTER_ID_SPRINT || process.env.JIRA_FILTER_ID || '';
 const meFilter = () => process.env.JIRA_FILTER_ID_ME || '';
@@ -23,12 +24,20 @@ export const createQuickService = ({ run = runQuickAnalysis, deps = realDeps, cf
   let first = null;
 
   /** Starts a run unless one is going. Returns true when it started. */
+  let lastFailure = null;   // why the last run failed when even that could not be written to the database (disk I/O errors), so the page can still say
+  const IO = /disk I\/O error|SQLITE_IOERR|database is locked|SQLITE_BUSY/i;
+  const runOnce = async () => {
+    const d = deps(now);
+    const r = await run({ ...d, fetchSprint: () => getSprint(d, { fresh: true }), cfg: cfgOf(), now });
+    if (r && r.ok === false && IO.test(String(r.error || ''))) throw new Error(r.error);   // the run failed on the database: try again
+    return r;
+  };
+  /** Starts a run unless one is going. Returns true when it started. A database I/O error (the file is in OneDrive) is retried a few times. */
   const runNow = () => {
     if (running) return false;
-    running = true;
-    let p;
-    try { const d = deps(now); p = Promise.resolve(run({ ...d, fetchSprint: () => getSprint(d, { fresh: true }), cfg: cfgOf(), now })); } catch (e) { p = Promise.reject(e); }   // started at once, so "running" is true from here
-    p.catch((e) => console.error('Quick Analysis run failed:', e?.message || e)).finally(() => { running = false; });
+    running = true; lastFailure = null;
+    const p = retryIo(runOnce, 4, 1500);   // started at once, so "running" is true from here
+    p.catch((e) => { lastFailure = String(e?.message || e).split('\n')[0].slice(0, 300); console.error('Quick Analysis run failed:', e?.message || e); }).finally(() => { running = false; });
     return true;
   };
 
@@ -79,7 +88,7 @@ export const createQuickService = ({ run = runQuickAnalysis, deps = realDeps, cf
     const last = s.lastRunAt ? Date.parse(s.lastRunAt) : null;
     const report = currentReport();
     return {
-      running, lastRunAt: s.lastRunAt, lastStatus: running ? 'running' : s.lastStatus, lastError: s.lastError, lastDurationMs: s.lastDurationMs,
+      running, lastRunAt: s.lastRunAt, lastStatus: running ? 'running' : lastFailure ? 'failed' : s.lastStatus, lastError: running ? s.lastError : lastFailure || s.lastError, lastDurationMs: s.lastDurationMs,
       reportReady: !!report, generatedAt: report?.generatedAt || null,
       nextRunAt: cfg.disabled ? null : nextRunAt(now(), last, cfg.schedule).toISOString(), schedule: cfg.schedule, disabled: cfg.disabled,
       // new tickets found since the page was last opened: this is what the bell counts

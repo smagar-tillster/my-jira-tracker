@@ -25,10 +25,10 @@ export const syncArgs = (prefix, dir) => [
   ...INCLUDE.flatMap((i) => ['--include', i]), '--exclude', '*credential*', '--exclude', '*secret*',
 ];
 
-/** Runs `fn`, trying again a few times when SQLite reports a disk I/O error. */
+/** Runs `fn` (sync or async), trying again a few times when SQLite reports a disk I/O error. */
 export const retryIo = async (fn, tries = 4, waitMs = 1500) => {
   for (let i = 1; ; i += 1) {
-    try { return fn(); } catch (e) {
+    try { return await fn(); } catch (e) {
       if (i >= tries || !/disk I\/O error|SQLITE_IOERR|database is locked|SQLITE_BUSY/i.test(`${e.code || ''} ${e.message}`)) throw e;
       await new Promise((r) => setTimeout(r, waitMs * i));
     }
