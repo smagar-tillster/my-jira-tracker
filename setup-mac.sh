@@ -98,12 +98,17 @@ done
 
 # ------------------------------------------------------------------ 5. data and config
 say "5. Data and settings"
-ask "Folder for the database (blank = backend/data inside the repo; do not share one between two Macs)" ""
-DATA_DIR_VAL="${REPLY_VAL/#\~/$HOME}"
-if [ -n "$DATA_DIR_VAL" ]; then
-  run mkdir -p "$DATA_DIR_VAL"
-  [ -f "$DATA_DIR_VAL/tracker.db" ] && ok "found an existing tracker.db there and will use it"
-fi
+# Two database files: your own data (small, synced through OneDrive when it is there) and a local cache that a Refresh rebuilds.
+OD="$HOME/Library/CloudStorage/OneDrive-TillsterInc/databases/MyTracker"
+STATE_DEFAULT="$HOME/Documents/git/data/MyTracker"; [ -d "$HOME/Library/CloudStorage/OneDrive-TillsterInc" ] && STATE_DEFAULT="$OD/state"
+ask "Folder for the local cache database" "$HOME/Documents/git/data/MyTracker"; DATA_DIR_VAL="${REPLY_VAL/#\~/$HOME}"
+ask "Folder for your own data (state file; use a OneDrive folder to keep it between machines)" "$STATE_DEFAULT"; STATE_DIR_VAL="${REPLY_VAL/#\~/$HOME}"
+run mkdir -p "$DATA_DIR_VAL" "$STATE_DIR_VAL"
+if [ -f "$STATE_DIR_VAL/tracker-state.db" ]; then ok "found your state file there and will use it"
+elif [ -f "$DATA_DIR_VAL/tracker.db" ]; then ok "found an older tracker.db there; the backend copies your data into the state file on first start (the old file is not changed)"
+elif [ -f "$OD/backup/tracker-backup.db" ] && yes_no "Found an older database backup in OneDrive. Use it to restore your data?" y; then
+  run cp "$OD/backup/tracker-backup.db" "$DATA_DIR_VAL/tracker.db" && ok "copied it; the backend moves your data into the state file on first start"
+else ok "no earlier data found: starting empty (Refresh fills the cache)"; fi
 
 ENVF="$REPO/backend/.env"
 WRITE_ENV=1
@@ -123,7 +128,7 @@ if [ "$WRITE_ENV" = 1 ]; then
   ask "Folder for status reports (blank = the app default)" ""; STATUS_VAL="${REPLY_VAL/#\~/$HOME}"
   ask "AWS profile for S3 (blank = default profile)" ""; S3P="$REPLY_VAL"
   if [ "$DRY" = 1 ]; then
-    echo "  [dry-run] would write backend/.env (mode 600) with: JIRA_HOST JIRA_EMAIL JIRA_API_TOKEN JIRA_FILTER_ID_SPRINT JIRA_FILTER_ID_ME PORT$( [ -n "$DATA_DIR_VAL" ] && echo ' DATA_DIR')$( [ -n "$STATUS_VAL" ] && echo ' NGK_STATUS_DIR')$( [ -n "$S3P" ] && echo ' S3_PROFILE')$( [ "$KIOSK" != "$HOME/Documents/git/kiosk" ] && echo ' KIOSK_REPOS_DIR KIOSK_ROOT')"
+    echo "  [dry-run] would write backend/.env (mode 600) with: JIRA_HOST JIRA_EMAIL JIRA_API_TOKEN JIRA_FILTER_ID_SPRINT JIRA_FILTER_ID_ME PORT DATA_DIR STATE_DIR$( [ -n "$STATUS_VAL" ] && echo ' NGK_STATUS_DIR')$( [ -n "$S3P" ] && echo ' S3_PROFILE')$( [ "$KIOSK" != "$HOME/Documents/git/kiosk" ] && echo ' KIOSK_REPOS_DIR KIOSK_ROOT')"
   else
     ( umask 077
       {
@@ -133,7 +138,8 @@ if [ "$WRITE_ENV" = 1 ]; then
         echo "JIRA_FILTER_ID_SPRINT=$F_SPRINT"
         echo "JIRA_FILTER_ID_ME=$F_ME"
         echo "PORT=$PORT_VAL"
-        [ -n "$DATA_DIR_VAL" ] && echo "DATA_DIR=$DATA_DIR_VAL"
+        echo "DATA_DIR=$DATA_DIR_VAL"
+        echo "STATE_DIR=$STATE_DIR_VAL"
         [ -n "$STATUS_VAL" ] && echo "NGK_STATUS_DIR=$STATUS_VAL"
         [ -n "$S3P" ] && echo "S3_PROFILE=$S3P"
         if [ "$KIOSK" != "$HOME/Documents/git/kiosk" ]; then echo "KIOSK_REPOS_DIR=$KIOSK"; echo "KIOSK_ROOT=$KIOSK"; fi
