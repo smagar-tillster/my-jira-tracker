@@ -76,69 +76,21 @@ export const findNewKeys = ({ currentIssues, knownKeys, now, seedDays = 2 }) => 
 
 // ---------------------------------------------------------------- the FE team and who has what
 /**
- * One entry per FE team member: how many sprint tickets they hold that are still aligned (in progress, not blocked, not done), how many are
- * blocked, and the clients and components of the aligned ones. Only facts about tickets; nothing about the person.
- */
-export const teamWorkload = (sprintIssues, members) => members.slice().sort((a, b) => a.localeCompare(b)).map((name) => {
-  const mine = sprintIssues.filter((i) => i.assignee === name);
-  const aligned = mine.filter((i) => bucketOf(i) === 'aligned');
-  const count = (list) => { const m = {}; for (const x of list) m[x] = (m[x] || 0) + 1; return m; };
-  return {
-    name,
-    aligned: aligned.length,
-    blocked: mine.filter((i) => bucketOf(i) === 'blocked').length,
-    clients: count(aligned.flatMap(clientsOf)),
-    components: count(aligned.flatMap((i) => (i.components || []).filter((c) => !/(^|[^a-z])fe([^a-z]|$)/i.test(c)))),
-    tickets: aligned.slice(0, 6).map((i) => ({ key: i.key, summary: i.summary })),
-  };
-});
-
-/**
  * Who has what, from the sprint as it is right now: for each FE team member with a ticket in the sprint, the aligned tickets (in progress and
- * not blocked), the same rule as the Tasks list. `sizeOf(issue)` gives a known size (S, M, L, XL) or null. Nothing else is counted.
+ * not blocked), the same rule as the Tasks list. Most aligned first (ties A to Z). Nothing else is counted.
  */
-export const teamView = (sprintIssues, feMembers, sizeOf = () => null) => {
+export const teamView = (sprintIssues, feMembers) => {
   const inSprint = new Set(sprintIssues.map((i) => i.assignee));
-  return feMembers.filter((n) => inSprint.has(n)).slice().sort((a, b) => a.localeCompare(b)).map((name) => {
+  return feMembers.filter((n) => inSprint.has(n)).map((name) => {
     const aligned = sprintIssues.filter((i) => i.assignee === name && bucketOf(i) === 'aligned');
     const clients = {};
     for (const c of aligned.flatMap(clientsOf)) clients[c] = (clients[c] || 0) + 1;
     return {
       name, aligned: aligned.length,
-      clients: Object.entries(clients).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c, n]) => ({ name: c, n })),
-      work: aligned.map((i) => ({ key: i.key, url: i.url, summary: i.summary, clients: clientsOf(i), size: sizeOf(i) || null })),
+      clients: Object.entries(clients).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).map(([c, n]) => ({ name: c, n })),
+      work: aligned.map((i) => ({ key: i.key, url: i.url, summary: i.summary, clients: clientsOf(i), status: i.status })),
     };
-  });
-};
-
-/**
- * Who could take a ticket: the FE team member with the lightest aligned load, where already holding tickets for the same client or
- * component counts in their favor (up to 3 tickets' worth), because related work is quicker for someone who already knows it.
- * `exclude` are people who cannot be suggested (the current assignee). Returns { name, why, alternatives } or null.
- */
-export const suggestAssignee = (ticket, workloads, { exclude = [] } = {}) => {
-  const pool = workloads.filter((w) => !exclude.includes(w.name));
-  if (!pool.length) return null;
-  const clients = clientsOf(ticket);
-  const comps = (ticket.components || []).filter((c) => !/(^|[^a-z])fe([^a-z]|$)/i.test(c));
-  const scored = pool.map((w) => {
-    const sharedClients = clients.filter((c) => w.clients[c]);
-    const sharedComps = comps.filter((c) => w.components[c]);
-    const related = sharedClients.reduce((n, c) => n + w.clients[c], 0) + sharedComps.reduce((n, c) => n + w.components[c], 0);
-    return { w, sharedClients, sharedComps, score: w.aligned - Math.min(related, 3) };
-  }).sort((a, b) => a.score - b.score || a.w.aligned - b.w.aligned || a.w.name.localeCompare(b.w.name));
-  const top = scored[0];
-  const lightest = Math.min(...pool.map((w) => w.aligned));
-  const real = top.w.aligned - (top.w.planned || 0);
-  const parts = [`${real} aligned ticket${real === 1 ? '' : 's'}${top.w.planned ? `, plus ${top.w.planned} already suggested above` : ''}${top.w.aligned === lightest ? ' (the lightest load on the team)' : ''}`];
-  if (top.w.blocked) parts.push(`${top.w.blocked} blocked`);
-  if (top.sharedClients.length) parts.push(`already holds work for ${top.sharedClients.join(', ')}`);
-  if (top.sharedComps.length) parts.push(`and the ${top.sharedComps.join(', ')} component`);
-  return {
-    name: top.w.name,
-    why: `${top.w.name}: ${parts.join('; ')}.`,
-    alternatives: scored.slice(1, 3).map((s) => ({ name: s.w.name, aligned: s.w.aligned })),
-  };
+  }).sort((x, y) => y.aligned - x.aligned || x.name.localeCompare(y.name));
 };
 
 // ---------------------------------------------------------------- priority and a fallback grouping
@@ -165,19 +117,6 @@ export const priorityOf = (issue, today = new Date()) => {
 export const isStale = (issue, today = new Date()) => {
   const d = dateOf(issue);
   return !!d && bucketOf(issue) !== 'done' && d < addDays(startOfDay(today), -STALE_DAYS);
-};
-
-/**
- * Adds the load of a suggestion that was just made to that person, so the next ticket in the same report is offered to someone else
- * once they are carrying more. A bigger ticket weighs more. Works on a copy meant for suggesting; the team table shows the real load.
- */
-export const addPlannedLoad = (workloads, name, ticket, size) => {
-  const w = workloads.find((x) => x.name === name);
-  if (!w) return;
-  const weight = size === 'L' ? 2 : size === 'XL' ? 3 : 1;
-  w.aligned += weight;
-  w.planned = (w.planned || 0) + weight;       // the part of the load that is only a suggestion made earlier in this report
-  for (const c of clientsOf(ticket)) w.clients[c] = (w.clients[c] || 0) + 1;
 };
 
 const highest = (list) => list.reduce((best, p) => (PRIORITY_RANK[p] < PRIORITY_RANK[best] ? p : best), 'low');

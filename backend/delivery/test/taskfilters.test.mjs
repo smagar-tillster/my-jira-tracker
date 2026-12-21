@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 
 const T = await import('../../../frontend/src/utils/taskFilters.ts');
 
-test('there are eight quick filters, each with the icon and label it has always had, laid out two to a line in the agreed order', () => {
-  assert.deepEqual(T.QUICK_ROWS, [['important', 'myDay'], ['urgent', 'attention'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned']]);
+test('there are nine quick filters, each with the icon and label it has always had, laid out two to a line in the agreed order', () => {
+  assert.deepEqual(T.QUICK_ROWS, [['important', 'myDay'], ['urgent', 'attention'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned'], ['claude']]);
   assert.deepEqual(T.QUICK_ROWS.flat().map((k) => `${T.QUICK_FILTERS[k].icon} ${T.QUICK_FILTERS[k].label}`),
-    ['⭐ Imp', '☀️ My Day', '🚨 Urgent', '⚠️ Attention', '📅 No Due Date', '📋 No Sub tasks', '👥 FE Team', '🙋 Unassigned']);
+    ['⭐ Imp', '☀️ My Day', '🚨 Urgent', '⚠️ Attention', '📅 No Due Date', '📋 No Sub tasks', '👥 FE Team', '🙋 Unassigned', '💬 In Claude']);
   assert.deepEqual(Object.keys(T.EMPTY_QUICK).sort(), [...T.QUICK_ROWS.flat()].sort());          // every filter is in a line, none twice
-  assert.equal(new Set(T.QUICK_ROWS.flat()).size, 8);
+  assert.equal(new Set(T.QUICK_ROWS.flat()).size, 9);
   assert.ok(Object.values(T.EMPTY_QUICK).every((v) => v === false));
   assert.match(T.QUICK_FILTERS.unassigned.title, /nobody is assigned/);
 });
@@ -19,10 +19,10 @@ test('the count is how many quick filters are on, and the button label shows it 
   assert.equal(T.quickCount(T.EMPTY_QUICK), 0);
   assert.equal(T.quickCount({ ...T.EMPTY_QUICK, urgent: true }), 1);
   assert.equal(T.quickCount({ ...T.EMPTY_QUICK, urgent: true, feTeam: true, important: true }), 3);
-  assert.equal(T.quickCount(Object.fromEntries(Object.keys(T.EMPTY_QUICK).map((k) => [k, true]))), 8);
-  assert.equal(T.additionalLabel(0), 'Additional Filters');
-  assert.equal(T.additionalLabel(1), 'Additional Filters (1)');
-  assert.equal(T.additionalLabel(8), 'Additional Filters (8)');
+  assert.equal(T.quickCount(Object.fromEntries(Object.keys(T.EMPTY_QUICK).map((k) => [k, true]))), 9);
+  assert.equal(T.additionalLabel(0), 'Filters');
+  assert.equal(T.additionalLabel(1), 'Filters (1)');
+  assert.equal(T.additionalLabel(9), 'Filters (9)');
 });
 
 test('Clear Filters shows when anything is filtered: a dropdown or status choice, search text, or any quick filter; a blank search does not count', () => {
@@ -99,7 +99,7 @@ test('the toolbar no longer draws the selected-filter pills with an x: the blue 
   const tracker = fs.readFileSync(new URL('../../../frontend/src/components/JiraTasksTracker.tsx', import.meta.url), 'utf8');
   assert.ok(!/removeFilter\(col\)/.test(tracker));                       // the pill's remove button
   assert.ok(!/Active filter chips/.test(tracker));
-  assert.ok(tracker.includes('clearEverything') && tracker.includes('Clear Filters'));   // Clear Filters is still there
+  assert.ok(tracker.includes('clearEverything') && tracker.includes('Clear</button>'));   // Clear Filters is still there
 });
 
 test('the top row is Search (filling the room left), the Jira filter, Refresh, Full Screen, then the filters accordion; Clear Filters and the count end line 2', async () => {
@@ -117,7 +117,7 @@ test('the top row is Search (filling the room left), the Jira filter, Refresh, F
   assert.ok(!/aria-label="Refresh"/.test(src.slice(src.indexOf('data-toolbar="line1"'))));    // Refresh and Full Screen are only on the top row
   // Clear Filters and the count are one piece: Clear Filters left of the count, only when something is filtered
   const piece = src.slice(src.indexOf('const clearAndCount'), src.indexOf('return (\n    <div className="h-full flex flex-col'));
-  assert.ok(at(piece, 'Clear Filters</button>') > -1 && at(piece, 'Clear Filters</button>') < at(piece, '/ {mergedIssues.length} issues'));
+  assert.ok(at(piece, 'Clear</button>') > -1 && at(piece, 'Clear</button>') < at(piece, '/ {mergedIssues.length} issues'));
   assert.ok(/\{filtersActive && \(\s*<button onClick=\{clearEverything\}/.test(piece));
   // it ends line 2 (after Additional Filters), and sits on the top row only while the lines are hidden
   const line2 = src.slice(src.indexOf('data-toolbar="line2"'));
@@ -167,7 +167,7 @@ test('Clear Filters is a small red button with an icon, so it stands out as the 
   assert.ok(m, 'the Clear Filters button was not found');
   assert.match(m[1], /bg-red-500 text-white hover:bg-red-600/);            // red background, white text
   assert.match(m[1], /rounded-lg/);                                         // a button, not a text link
-  assert.equal(m[2], '🧹 Clear Filters');                                    // an icon and the same words
+  assert.equal(m[2], '🧹 Clear');                                           // an icon and one word
   assert.ok(!/text-blue-600/.test(m[1]));                                   // not the old blue link
 });
 

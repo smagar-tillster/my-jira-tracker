@@ -1,3 +1,4 @@
+import StartWorkButton from '../StartWorkButton';
 import React, { useState, useMemo } from 'react';
 import { JiraIssue, Column, SortConfig } from '../../types';
 import { jiraApi } from '../../services/api';
@@ -337,13 +338,13 @@ const ListView: React.FC<ListViewProps> = ({
               return (
                 <div
                   key={issue.id}
-                  className={`flex items-center border-b border-gray-100 hover:opacity-90 transition-colors ${baseBg}`}
+                  className={`group flex items-center border-b border-gray-100 hover:opacity-90 transition-colors ${baseBg}`}
                   style={{ minWidth: minTotal }}
                 >
                   {visibleColumns.map((column) => (
                     <div
                       key={`${issue.id}-${column.key}`}
-                      className={`px-2 py-[5.5px] border-r border-gray-100 last:border-r-0 text-[14px] leading-[22px] overflow-hidden whitespace-nowrap text-ellipsis ${column.key === 'key' ? keyTint : ''}`}
+                      className={`${column.key === 'summary' ? 'relative ' : ''}px-2 py-[5.5px] border-r border-gray-100 last:border-r-0 text-[14px] leading-[22px] overflow-hidden whitespace-nowrap text-ellipsis ${column.key === 'key' ? keyTint : ''}`}
                       style={colStyle(column)}
                       title={cellTitle(issue, column)}
                     >
@@ -356,6 +357,12 @@ const ListView: React.FC<ListViewProps> = ({
                         </button>
                       ) : (
                         renderCell(issue, column)
+                      )}
+                      {column.key === 'summary' && (
+                        // floats over the right end of the summary; shown on row hover; the x removes it for that ticket
+                        <div className="absolute right-1 top-1/2 -translate-y-1/2 z-10 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity" onClick={(e) => e.stopPropagation()}>
+                          <StartWorkButton ticketKey={issue.key} floating />
+                        </div>
                       )}
                     </div>
                   ))}

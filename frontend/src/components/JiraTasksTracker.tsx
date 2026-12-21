@@ -1,3 +1,4 @@
+import { useWorkSessions } from './StartWorkButton';
 import React, { useState, useEffect, useMemo, memo } from 'react';
 import ShimmerLoading from './ShimmerLoading';
 import { JiraIssue, Column, SortConfig, GroupConfig, JiraSprint } from '../types';
@@ -190,6 +191,8 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
   const [showFETeamOnly, setShowFETeamOnly]       = useState(false);
   const [showNoSubtasks, setShowNoSubtasks]       = useState(false);
   const [showUnassigned, setShowUnassigned]       = useState(false);
+  const [showClaude, setShowClaude]                 = useState(false);
+  const claudeSessions = useWorkSessions();                               // tickets that have a session in the Claude app
 
   // Dropdown search states
   const [typeSearch, setTypeSearch]           = useState('');
@@ -254,11 +257,11 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
   // The quick filters as one object, for the Additional Filters popover, its count and Clear Filters
   const quick: QuickState = {
     important: showImportantOnly, myDay: showMyDayOnly, urgent: showUrgentOnly, attention: showAttentionOnly,
-    noDueDate: showNoDueDate, noSubtasks: showNoSubtasks, feTeam: showFETeamOnly, unassigned: showUnassigned,
+    noDueDate: showNoDueDate, noSubtasks: showNoSubtasks, feTeam: showFETeamOnly, unassigned: showUnassigned, claude: showClaude,
   };
   const quickSetters: Record<QuickKey, React.Dispatch<React.SetStateAction<boolean>>> = {
     important: setShowImportantOnly, myDay: setShowMyDayOnly, urgent: setShowUrgentOnly, attention: setShowAttentionOnly,
-    noDueDate: setShowNoDueDate, noSubtasks: setShowNoSubtasks, feTeam: setShowFETeamOnly, unassigned: setShowUnassigned,
+    noDueDate: setShowNoDueDate, noSubtasks: setShowNoSubtasks, feTeam: setShowFETeamOnly, unassigned: setShowUnassigned, claude: setShowClaude,
   };
   const toggleQuick = (key: QuickKey) => quickSetters[key](v => !v);
   const filtersActive = anyFilterActive({ filters, searchTerm, quick });
@@ -377,6 +380,7 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
     if (showFETeamOnly)    r = r.filter(i => feTeamMembers.includes(i.assignee));
     if (showNoSubtasks)    r = r.filter(i => i.issueType.toLowerCase() !== 'sub-task');
     if (showUnassigned)    r = r.filter(i => !i.assignee || i.assignee === 'Unassigned'); // Jira sends the text "Unassigned" when nobody is assigned
+    if (showClaude)        r = r.filter(i => !!claudeSessions[i.key]);
 
     // 3. Apply effective status filter + search — all synchronous, data is pre-loaded
     const f = filterIssues(
@@ -389,7 +393,7 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
     // Grouped lists: the group with the most aligned tickets first
     const g = groupConfig.column ? orderGroups(grouped, 'aligned-desc') : grouped;
     return { filteredIssues: f, sortedIssues: s, groupedIssues: g };
-  }, [mergedIssues, effectiveSprintIssues, myIssues, sourceFilter, showImportantOnly, showMyDayOnly, showUrgentOnly, showAttentionOnly, showNoDueDate, showFETeamOnly, showNoSubtasks, showUnassigned, feTeamMembers, filters, effectiveSCFilter, debouncedSearch, sortConfig, groupConfig]);
+  }, [mergedIssues, effectiveSprintIssues, myIssues, sourceFilter, showImportantOnly, showMyDayOnly, showUrgentOnly, showAttentionOnly, showNoDueDate, showFETeamOnly, showNoSubtasks, showUnassigned, showClaude, claudeSessions, feTeamMembers, filters, effectiveSCFilter, debouncedSearch, sortConfig, groupConfig]);
 
   // Pre-compute occurrence counts for dropdown options so countFn is O(1)
   const occurrenceCounts = useMemo(() => {
@@ -420,9 +424,9 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
     <div className="flex items-center gap-3">
       {filtersActive && (
         <button onClick={clearEverything} title="Clear the search, the dropdown filters, the status choice and every quick filter"
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-red-500 text-white hover:bg-red-600 transition-colors whitespace-nowrap">🧹 Clear Filters</button>
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium bg-red-500 text-white hover:bg-red-600 transition-colors whitespace-nowrap">🧹 Clear</button>
       )}
-      <span className="text-sm text-gray-600 whitespace-nowrap">{sortedIssues.length} / {mergedIssues.length} issues</span>
+      <span className="text-xs text-gray-600 whitespace-nowrap">{sortedIssues.length} / {mergedIssues.length} issues</span>
     </div>
   );
 

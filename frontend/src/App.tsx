@@ -105,17 +105,6 @@ function App() {
     return () => { alive = false; clearInterval(t); window.removeEventListener('focus', poll); window.removeEventListener('reports-seen', poll); };
   }, []);
 
-  // Bell: Quick Analysis found new tickets in the sprint. It clears when the Quick Analysis page is opened. Quiet on failure.
-  useEffect(() => {
-    let alive = true;
-    const poll = () => quickApi.status().then(s => { if (alive) setQuickNew(s.unviewedNew || 0); }).catch(() => {});
-    poll();
-    const t = setInterval(poll, 60000);
-    window.addEventListener('focus', poll);
-    window.addEventListener('quick-changed', poll); // the page marked something read or was opened: update the badge now
-    return () => { alive = false; clearInterval(t); window.removeEventListener('focus', poll); window.removeEventListener('quick-changed', poll); };
-  }, []);
-
   const bellItems: BellItem[] = [
     ...(quickNew > 0
       ? [{ id: 'quick-analysis', icon: '🔍', text: `Quick analysis: ${quickNew} new ticket${quickNew === 1 ? '' : 's'}`, detail: 'See the new tickets, FE suggestions and my priorities', onClick: () => openApp('quickAnalysis') }]
@@ -163,10 +152,10 @@ function App() {
     loadFilterConfig();
   }, []);
 
-  const fetchIssues = useCallback(async () => {
+  /** `silent` refreshes without the loading screen or an error banner (a background refresh). */
+  const loadSprint = useCallback(async (silent: boolean) => {
     try {
-      setLoading(true);
-      setError(null);
+      if (!silent) { setLoading(true); setError(null); }
       // Use backend JIRA_FILTER_ID from .env (60259 - current sprint)
       const data = await jiraApi.getIssues(false);
 
@@ -196,17 +185,17 @@ function App() {
       setIssues(issuesWithMetadata);
       setLastRefresh(new Date());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch issues');
+      if (!silent) setError(err instanceof Error ? err.message : 'Failed to fetch issues');
       console.error('Error fetching issues:', err);
     } finally {
       setLoading(false);
     }
   }, []);
+  const fetchIssues = useCallback(() => loadSprint(false), [loadSprint]);
 
-  const fetchMyIssues = useCallback(async () => {
+  const loadMine = useCallback(async (silent: boolean) => {
     try {
-      setMyLoading(true);
-      setError(null);
+      if (!silent) { setMyLoading(true); setError(null); }
       // Use configurable filter ID for "Me" view (all tickets assigned to current user)
       const data = await jiraApi.getIssuesFromFilter(filterIds.me);
 
@@ -236,12 +225,31 @@ function App() {
       setMyIssues(issuesWithMetadata);
       setLastRefresh(new Date());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch my issues');
+      if (!silent) setError(err instanceof Error ? err.message : 'Failed to fetch my issues');
       console.error('Error fetching my issues:', err);
     } finally {
       setMyLoading(false);
     }
   }, [filterIds.me]);
+  const fetchMyIssues = useCallback(() => loadMine(false), [loadMine]);
+
+  // Bell: Quick Analysis found new tickets in the sprint. It clears when the Quick Analysis page is opened. Quiet on failure.
+  useEffect(() => {
+    let alive = true;
+    // When a Quick Analysis run finishes (a newer report than the one seen before), the Tasks data is refreshed in the background, without a loading screen.
+    let lastReport: string | null | undefined;
+    const poll = () => quickApi.status().then(s => {
+      if (!alive) return;
+      setQuickNew(s.unviewedNew || 0);
+      if (lastReport !== undefined && s.generatedAt && s.generatedAt !== lastReport) { loadSprint(true); loadMine(true); }
+      lastReport = s.generatedAt;
+    }).catch(() => {});
+    poll();
+    const t = setInterval(poll, 60000);
+    window.addEventListener('focus', poll);
+    window.addEventListener('quick-changed', poll); // the page marked something read or was opened: update the badge now
+    return () => { alive = false; clearInterval(t); window.removeEventListener('focus', poll); window.removeEventListener('quick-changed', poll); };
+  }, [loadSprint, loadMine]);
 
   useEffect(() => {
     // Only fetch sprint + me issues once after filter IDs are loaded.

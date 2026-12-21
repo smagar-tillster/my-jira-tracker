@@ -19,7 +19,7 @@ export const FLEET_URL =
 // Order here is the order shown in the drawer.
 export const APPS: AppDef[] = [
   { id: 'tasks',         name: 'Tasks',                 icon: '📋', section: 'apps', description: 'Sprint and personal Jira tasks', keywords: ['jira', 'sprint', 'issues'] },
-  { id: 'quickAnalysis', name: 'Quick Analysis',        icon: '🔍', section: 'apps', description: 'New sprint tickets, FE sizing and who could take them, and my priorities', keywords: ['new tickets', 'fe', 'size', 'assign', 'priority', 'sprint', 'my tickets'] },
+  { id: 'quickAnalysis', name: 'Quick Analysis',        icon: '🔍', section: 'apps', description: 'New tickets in the sprint with Start work, FE team allocation, and my priorities', keywords: ['new tickets', 'fe', 'team', 'allocation', 'start work', 'priority', 'sprint', 'my tickets'] },
   { id: 'trends',        name: 'Reports',               icon: '📈', section: 'apps', description: 'Ticket trends, plus the latest defects, UI tester and grooming reports', keywords: ['report', 'reports', 'trend', 'chart', 'month', 'history', 'tickets', 'type', 'volume', 'defects'] },
   { id: 'releases',      name: 'Release & PRs',         icon: '📦', section: 'apps', description: 'What was released, what is next, PRs, and PR review drafts', keywords: ['release', 'pull request', 'delivery', 'pr reviews', 'review', 'github', 'comments', 'drafts'] },
   { id: 'tenants',       name: 'Tenants',               icon: '🏢', section: 'apps', description: 'One page per tenant: summary, onboarding checklist, links and log', keywords: ['tenant', 'client', 'brand', 'onboarding', 'checklist', 'go live'] },

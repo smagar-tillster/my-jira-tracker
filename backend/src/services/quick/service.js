@@ -5,6 +5,7 @@ import { getAllFETeamMembers } from '../feteamService.js';
 import * as store from './store.js';
 import { runQuickAnalysis, quickConfig } from './runner.js';
 import { isDue, nextRunAt, teamView } from './rules.js';
+import * as workApi from './work.js';
 
 const sprintFilter = () => process.env.JIRA_FILTER_ID_SPRINT || process.env.JIRA_FILTER_ID || '';
 const meFilter = () => process.env.JIRA_FILTER_ID_ME || '';
@@ -16,7 +17,7 @@ const realDeps = (now) => ({
   now,
 });
 
-export const createQuickService = ({ run = runQuickAnalysis, deps = realDeps, cfgOf = quickConfig, now = () => new Date(), tickMs = 60000 } = {}) => {
+export const createQuickService = ({ run = runQuickAnalysis, deps = realDeps, cfgOf = quickConfig, now = () => new Date(), tickMs = 60000, work = workApi } = {}) => {
   let running = false;
   let timer = null;
   let first = null;
@@ -26,7 +27,7 @@ export const createQuickService = ({ run = runQuickAnalysis, deps = realDeps, cf
     if (running) return false;
     running = true;
     let p;
-    try { p = Promise.resolve(run({ ...deps(now), cfg: cfgOf(), now })); } catch (e) { p = Promise.reject(e); }   // started at once, so "running" is true from here
+    try { const d = deps(now); p = Promise.resolve(run({ ...d, fetchSprint: () => getSprint(d, { fresh: true }), cfg: cfgOf(), now })); } catch (e) { p = Promise.reject(e); }   // started at once, so "running" is true from here
     p.catch((e) => console.error('Quick Analysis run failed:', e?.message || e)).finally(() => { running = false; });
     return true;
   };
@@ -39,20 +40,37 @@ export const createQuickService = ({ run = runQuickAnalysis, deps = realDeps, cf
     // Never show a done ticket (Ready for QA onward). The report is rebuilt every run, but one that was stored before a ticket moved on is filtered here.
     const open = (t) => t.bucket !== 'done';
     const newTickets = report.newTickets.filter(open).map((t) => ({ ...t, read: readAt.has(t.key) ? !!readAt.get(t.key) : t.read }));
-    const readNow = new Set(newTickets.filter((t) => t.read).map((t) => t.key));
-    const feCandidates = report.feCandidates.filter((c) => open(c) && !(c.origin === 'new' && readNow.has(c.key)));
     const groups = report.myTickets.groups.map((g) => ({ ...g, tickets: g.tickets.filter(open) })).filter((g) => g.tickets.length);
     return {
-      ...report, newTickets, feCandidates, myTickets: { ...report.myTickets, groups },
-      counts: { ...report.counts, newUnread: newTickets.filter((t) => !t.read).length, feCandidates: feCandidates.length, myOpen: groups.reduce((n, g) => n + g.tickets.length, 0) },
+      ...report, newTickets, myTickets: { ...report.myTickets, groups },
+      counts: { ...report.counts, newUnread: newTickets.filter((t) => !t.read).length, myOpen: groups.reduce((n, g) => n + g.tickets.length, 0) },
     };
   };
 
-  /** Who has what, read from the sprint right now (so it always agrees with the Tasks list); sizes come from earlier runs, when the ticket has not changed since. */
-  const team = async () => {
+  // The sprint read from Jira is slow, so it is kept for a couple of minutes and shared: a run always reads fresh and stores it, the FE team panel
+  // reuses it (so opening the panel again is instant), and `fresh` forces a new read. Reads that overlap share one request.
+  const SPRINT_TTL_MS = 120000;
+  const sprintCache = { at: 0, value: null, inflight: null };
+  const getSprint = (d, { fresh = false } = {}) => {
+    if (!fresh && sprintCache.value && now().getTime() - sprintCache.at < SPRINT_TTL_MS) return Promise.resolve(sprintCache.value);
+    if (sprintCache.inflight) return sprintCache.inflight;
+    sprintCache.inflight = Promise.resolve(d.fetchSprint()).then((v) => { sprintCache.value = v; sprintCache.at = now().getTime(); return v; }).finally(() => { sprintCache.inflight = null; });
+    return sprintCache.inflight;
+  };
+
+  /** Who has what, from the sprint (kept up to 2 minutes unless `fresh`), so it agrees with the Tasks list. Also says when the sprint was read. */
+  const team = async ({ fresh = false } = {}) => {
     const d = deps(now);
-    const sprint = await d.fetchSprint();
-    return teamView(sprint, d.feMembers, (i) => store.getAnalysis(i.key, i.updated)?.size ?? null);
+    const sprint = await getSprint(d, { fresh });
+    return { team: teamView(sprint, d.feMembers), fetchedAt: new Date(sprintCache.at).toISOString() };
+  };
+
+  /** Start work: the tickets that already have a session in the Claude app (titled with the ticket key), each with the link that opens it. */
+  const workList = async () => [...work.appSessions()].map(([key, v]) => ({ key, title: v.title, link: v.link }));
+  /** The link for a ticket: its existing session in the app when there is one, otherwise a new session with /mydev ready to send. */
+  const startWork = async (key) => {
+    const have = work.appSessions().get(key);
+    return have ? { key, link: have.link, existing: true } : { key, link: work.newSessionLink(key), existing: false };
   };
 
   const status = () => {
@@ -78,7 +96,7 @@ export const createQuickService = ({ run = runQuickAnalysis, deps = realDeps, cf
   };
 
   return {
-    runNow, status, currentReport, team, tick,
+    runNow, status, currentReport, team, tick, workList, startWork,
     isRunning: () => running,
     markRead: (key, read) => store.setRead(key, read, now().toISOString()),
     markViewed: () => store.markViewed(now().toISOString()),

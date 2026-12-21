@@ -1,8 +1,9 @@
 import express from 'express';
 import { quickService } from '../services/quick/service.js';
 import { sameMachineOnly } from './reviews.js';
+import { isTicketKey } from '../services/quick/work.js';
 
-// Quick Analysis: the last report, the run state, Run now, and marking new tickets read.
+// Quick Analysis: the last report, the run state, Run now, marking new tickets read, who has what, and Start work.
 export const createQuickRouter = ({ service = quickService } = {}) => {
   const router = express.Router();
 
@@ -12,9 +13,23 @@ export const createQuickRouter = ({ service = quickService } = {}) => {
   // GET /api/quick/report  — the stored report (null before the first run) and the run state
   router.get('/quick/report', (req, res) => res.json({ success: true, data: { report: service.currentReport(), status: service.status() } }));
 
-  // GET /api/quick/team  — who has what, read from the sprint right now (aligned tickets only, with sizes known from earlier runs)
+  // GET /api/quick/team[?fresh=1]  — who has what, from the sprint (kept up to 2 minutes; fresh=1 reads it again): { team, fetchedAt }
   router.get('/quick/team', async (req, res) => {
-    try { res.json({ success: true, data: await service.team() }); }
+    try { res.json({ success: true, data: await service.team({ fresh: req.query.fresh === '1' }) }); }
+    catch (e) { res.status(502).json({ success: false, error: String(e?.message || e).split('\n')[0].slice(0, 200) }); }
+  });
+
+  // GET /api/quick/work  — the tickets that have a session in the Claude app, with the link that opens it
+  router.get('/quick/work', async (req, res) => {
+    try { res.json({ success: true, data: await service.workList() }); }
+    catch (e) { res.status(500).json({ success: false, error: String(e?.message || e).split('\n')[0].slice(0, 200) }); }
+  });
+
+  // POST /api/quick/work/:key  — Start work: returns the claude:// link: the ticket's existing session in the Claude app, or a new one with /mydev ready to send
+  router.post('/quick/work/:key', sameMachineOnly, async (req, res) => {
+    const key = String(req.params.key || '').toUpperCase();
+    if (!isTicketKey(key)) return res.status(400).json({ success: false, error: 'Not a ticket key' });
+    try { res.status(201).json({ success: true, data: await service.startWork(key) }); }
     catch (e) { res.status(502).json({ success: false, error: String(e?.message || e).split('\n')[0].slice(0, 200) }); }
   });
 
