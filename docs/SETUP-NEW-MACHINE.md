@@ -1,6 +1,6 @@
-# Set up My Tracker on another Mac
+# Set up My Tracker on another Mac or on Windows
 
-Step by step, from a clean Mac to a running app. Do the steps in order. Secrets (Jira token, AWS keys) are typed on the new machine and never copied by chat, email or git.
+Step by step, from a clean machine to a running app. The Mac way is described below; for Windows use the script in the next section (the manual steps are the same, with winget in place of Homebrew and Task Scheduler in place of launchd). Do the steps in order. Secrets (Jira token, AWS keys) are typed on the new machine and never copied by chat, email or git.
 
 Time: about 30 minutes, plus the first S3 sync.
 
@@ -9,10 +9,18 @@ Time: about 30 minutes, plus the first S3 sync.
 After cloning the repo (step 1 below), run the interactive script from the repo folder. It does steps 2 to 9 for you and asks before each choice:
 
 ```bash
-./setup-mac.sh            # interactive setup
+./setup-mac.sh            # interactive setup (Mac)
 ./setup-mac.sh --check    # only check tools and sign-ins
 ./setup-mac.sh --dry-run  # show what it would do, change nothing
 ```
+
+On Windows, in PowerShell from the repo folder (`-Check` and `-DryRun` work the same way):
+
+```powershell
+.\setup-windows.ps1
+```
+
+The Windows script has not been run on a real Windows machine yet. It installs tools with winget, writes `backend\.env` readable only by you, and starts the backend and page as Task Scheduler tasks at sign-in. Two things are Mac only: the weekly report launchd job and Start work (it reads the Claude desktop app's Mac folders).
 
 It checks Node, git, gh, AWS CLI and Claude CLI (offers `brew install` for missing ones), installs dependencies, clones the kiosk repos you pick, writes `backend/.env` (your Jira token is typed hidden, file mode 600, never printed), builds the frontend, and can install launch agents so the app starts at login. You still sign in to `gh`, AWS and `claude` yourself. It is safe to run again: it keeps what exists. The manual steps below are the same thing written out.
 
@@ -28,7 +36,7 @@ It checks Node, git, gh, AWS CLI and Claude CLI (offers `brew install` for missi
 | Claude Code CLI (`claude`), signed in | AI summaries and PR reviews | `claude --version`, then `/login` once |
 | A Jira API token for your own account | all Jira data | create at id.atlassian.com → Security → API tokens |
 | The kiosk repos cloned under `~/Documents/git/kiosk` | Repo updates, PR data, build tags | step 4 |
-| OneDrive signed in (optional) | shared report folders and the database folder | step 3 |
+| OneDrive signed in (optional) | shared report folders and your state file | step 3 |
 
 Install the tools with Homebrew if missing:
 
@@ -59,12 +67,19 @@ If `better-sqlite3` fails to build, install Xcode command line tools (`xcode-sel
 
 ## 3. Decide where the data lives
 
-The app keeps its data in one SQLite file (`tracker.db`) in a folder called `DATA_DIR`.
+The database is two files, so a new machine needs almost nothing copied:
 
-- **Fresh start (simplest):** leave `DATA_DIR` unset. The database is created in `backend/data/` and starts empty. Tags, My Day, tenant pages, trend history and saved AI answers are not carried over.
-- **Keep your existing data:** copy the dev machine's `tracker.db` folder to the new Mac. Quit the app on the old Mac first. The three files `tracker.db`, `tracker.db-wal` and `tracker.db-shm` belong together.
-  - On the old Mac the live database is in the OneDrive folder `~/Library/CloudStorage/OneDrive-TillsterInc/databases/MyTracker/data`.
-  - **Never run the app on two Macs against the same OneDrive database at the same time.** SQLite is not safe on a synced folder with two writers, and OneDrive has already caused one "disk I/O error". Use one machine at a time, or give each machine its own copy.
+- **State file** (`tracker-state.db`, in `STATE_DIR`): only what you make: Important, My Day, tags, todos, FE team, tenant pages and checklists, read marks. It is small (under 1 MB), so it can sit in a OneDrive folder and follow you between machines.
+- **Cache file** (`tracker-cache.db`, in `DATA_DIR`): copies of Jira and S3 that a Refresh rebuilds. It stays local and is never copied.
+
+History older than 6 months (tenant changes and log, read marks, saved AI answers) is dropped when the backend starts.
+
+On a new machine:
+
+- **With OneDrive (the setup script does this):** set `STATE_DIR` to `~/Library/CloudStorage/OneDrive-TillsterInc/databases/MyTracker/state` and `DATA_DIR` to a local folder such as `~/Documents/git/data/MyTracker`. Wait until OneDrive has downloaded `tracker-state.db` before the first start, so you do not start empty.
+- **Without OneDrive:** copy `tracker-state.db` from the old machine into the new `STATE_DIR`, or start empty.
+- **From an older single-file `tracker.db`:** put it in `DATA_DIR`. On first start, with no state file yet, the backend copies your own tables into the state file and leaves the old file untouched.
+- **Never run the app on two machines at the same time against the same state file.** Quit it on the old machine first. Keep the state file in a synced folder only; keep the cache and any `tracker.db` out of OneDrive (a database with a write-ahead log in a synced folder caused the "disk I/O error").
 
 ## 4. Clone the kiosk repos
 
@@ -96,8 +111,9 @@ JIRA_API_TOKEN=<your own Jira API token>
 JIRA_FILTER_ID_SPRINT=<filter id for the Tasks tab>
 JIRA_FILTER_ID_ME=<filter id for the Me view>
 PORT=3050
-# Optional, only if you want data somewhere else:
-# DATA_DIR=/path/to/folder/with/tracker.db
+DATA_DIR=/path/to/local/folder/for/the/cache      # default backend/data
+STATE_DIR=/path/to/synced/folder/for/your/state   # default: same as DATA_DIR
+# Optional:
 # NGK_DATA_DIR=/path/for/delivery/caches
 # MYTRACKER_DIR=/path/to/my-jira-tracker
 # NGK_STATUS_DIR=/path/where/status/reports/are/written
@@ -184,6 +200,6 @@ To restart by hand: `kill $(lsof -ti :3050)`, then start it again (a supervisor,
 | Jira errors / 401 | Wrong `JIRA_EMAIL` or `JIRA_API_TOKEN`; create a new token and update `backend/.env`, then restart. |
 | "AWS login problem" in S3 Changes | Credentials expired. Renew them, check `aws sts get-caller-identity`, press Refresh. |
 | "The Claude CLI login has expired" | Run `claude`, then `/login`. |
-| "disk I/O error" | The database is on a synced folder (OneDrive). Close other copies of the app, or move `DATA_DIR` to a local folder. |
+| "disk I/O error" | The cache or an old `tracker.db` is on a synced folder (OneDrive). Move `DATA_DIR` to a local folder; only `STATE_DIR` may be synced. |
 | Repo updates shows no builds | Clone the repos (step 4) and press "Fetch latest builds". |
 | `better-sqlite3` install error | `xcode-select --install`, then `npm install` again; check `node -v` is 20 or newer. |
