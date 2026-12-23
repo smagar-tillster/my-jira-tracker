@@ -5,7 +5,7 @@ import { useEscape } from './useEscape';
 import { Check, Chevron, PANEL, ROW, TRIGGER } from './MenuParts';
 
 /**
- * One button for the view (List, Board, Region). The popover lists the views; the chosen view's own options (the Board date, Manage Regions)
+ * One button for the view (List, Board, Region, Timeline). The popover lists the views; the chosen view's own options (the Board date, Manage Regions)
  * show under them. The wrapper carries the filter-dropdown class the Tasks page uses to close popovers on an outside click; Escape closes it too.
  */
 const ViewDropdown: React.FC<{
@@ -22,13 +22,13 @@ const ViewDropdown: React.FC<{
       {open && (
         <div role="group" aria-label="View" className={PANEL}>
           {VIEWS.map((v) => (
-            <button key={v.key} onClick={() => { onView(v.key); if (v.key === 'list') onClose(); }} aria-pressed={view === v.key} className={ROW(view === v.key)}>
+            <button key={v.key} onClick={() => { onView(v.key); if (v.key === 'list' || v.key === 'timeline') onClose(); }} aria-pressed={view === v.key} className={ROW(view === v.key)}>
               <span aria-hidden="true">{v.icon}</span>
               <span>{v.label}</span>
               {view === v.key && <span className="ml-auto pl-4"><Check /></span>}
             </button>
           ))}
-          {view !== 'list' && (
+          {(view === 'board' || view === 'region') && (
             <div className="mt-1.5 border-t border-gray-100 px-1 pt-2 pb-1">
               {view === 'board' ? <BoardDatePicker value={boardDate} onPick={(d) => { onBoardDate(d); onClose(); }} /> : <RegionOptions onManage={() => { onManageRegions(); onClose(); }} />}
             </div>
