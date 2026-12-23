@@ -16,13 +16,6 @@ test('dates become whole days, and a week starts on Monday', () => {
   assert.equal(T.dayLabel(T.mondayOf(T.dayOf('2026-12-27'))), 'Dec 21');     // Sunday belongs to the week before
 });
 
-test('done wins, and overdue goes by the due date', () => {
-  assert.equal(T.toneOf(t('2026-12-01', null, 'Done'), today), 'done');
-  assert.equal(T.toneOf(t('2026-12-21', '2027-01-30'), today), 'overdue');
-  assert.equal(T.toneOf(t('2026-12-23', '2027-01-05'), today), 'planned');
-  assert.equal(T.toneOf(t(null, '2026-01-01'), today), 'planned');
-});
-
 test('the axis is ten working days from the sprint start; weekends count as the Monday after', () => {
   const wed = T.dayOf('2026-12-16');
   assert.deepEqual(T.workingDays(wed).map(T.dayLabel), ['Dec 16', 'Dec 17', 'Dec 18', 'Dec 21', 'Dec 22', 'Dec 23', 'Dec 24', 'Dec 25', 'Dec 28', 'Dec 29']);

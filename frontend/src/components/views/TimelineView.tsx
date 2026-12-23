@@ -1,8 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { JiraIssue } from '../../types';
 import { splitClients } from '../../services/dataProcessor';
+import DateChips from './DateChips';
+import { bucketOf } from '../../utils/statusBuckets';
+import { ChipTone, chipTone } from '../../utils/dueBoard';
+import { parseLocalDate } from '../../utils/dateUtils';
 import { jiraApi, jiraIcon } from '../../services/api';
-import { SLOTS, DateField, Tone, dayLabel, dayOf, groupByTenant, missingDates, mondayOf, slotOf, sprintStartOf, todayDay, toneOf, workingDays } from '../../utils/timeline';
+import { SLOTS, DateField, Tone, dayLabel, dayOf, groupByTenant, missingDates, mondayOf, slotOf, sprintStartOf, todayDay, workingDays } from '../../utils/timeline';
 
 // due is blue, planned UAT purple, release green; an overdue ticket turns its badges and line red; a done one is gray
 const DUE: Record<Tone, string> = { planned: 'bg-blue-500', overdue: 'bg-red-500', done: 'bg-gray-400' };
@@ -19,6 +23,9 @@ const Badge = ({ letter, color }: { letter: string; color: string }) => (
   <span className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold leading-none text-white ${color}`}>{letter}</span>
 );
 const weekdayOf = (day: number) => new Date(day * 86400000).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+// the same rule as the Board's date chip, on the due date: done is Ready for QA and after
+const chipOf = (i: JiraIssue): ChipTone => chipTone(parseLocalDate(i.dueDate), new Date(), bucketOf(i));
+const toneOf = (i: JiraIssue): Tone => { const c = chipOf(i); return c === 'done' || c === 'overdue' ? c : 'planned'; };
 const OPEN_UP_TO = 5;   // with more tenants than this, the cards start folded
 const COLS = 'grid grid-cols-[minmax(12rem,20rem)_minmax(0,1fr)] gap-3 px-4';
 
@@ -34,7 +41,15 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }>
   const [stars, setStars] = useState<Record<string, boolean>>({});
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
 
-  const shown = useMemo(() => missingDates(issues, missing), [issues, missing]);
+  const [tones, setTones] = useState<Set<ChipTone>>(new Set<ChipTone>(['aligned', 'blocked', 'done', 'overdue']));
+  const undated = useMemo(() => missingDates(issues, missing), [issues, missing]);
+  const toneCounts = useMemo(() => {
+    const n: Record<ChipTone, number> = { aligned: 0, blocked: 0, done: 0, overdue: 0 };
+    for (const i of undated) n[chipOf(i)]++;
+    return n;
+  }, [undated]);
+  const shown = useMemo(() => undated.filter((i) => tones.has(chipOf(i))), [undated, tones]);
+  const toggleTone = (t: ChipTone) => setTones((prev) => { const n = new Set(prev); if (n.has(t)) n.delete(t); else n.add(t); return n; });
   const groups = useMemo(() => groupByTenant(shown, (i) => splitClients(i.client)), [shown]);
   const toggleMissing = (f: DateField) => setMissing((m) => (m.includes(f) ? m.filter((x) => x !== f) : [...m, f]));
   const start = sprintStartOf(sprintIssues, today) ?? mondayOf(today);   // the two weeks of the current sprint
@@ -97,14 +112,17 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }>
               <svg viewBox="0 0 16 16" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6 11.5 2.5M4.5 13.5 8 10 11.5 13.5" /></svg>
             </button>
           </div>
-          <div className="ml-auto flex items-center gap-3 text-xs text-gray-600">
-            {(Object.keys(KINDS) as Kind[]).map((k) => <span key={k} className="flex items-center gap-1.5"><Badge letter={KINDS[k].letter} color={KINDS[k].fill.planned} />{KINDS[k].label}</span>)}
-            <span className="flex items-center gap-1.5"><span className="w-4 h-1 rounded-full bg-red-500" />Overdue</span>
-            <span className="flex items-center gap-1.5"><span className="w-0.5 h-3 bg-blue-600" />Today</span>
+          <div className="flex items-center gap-1.5 text-xs text-gray-600">
+            <DateChips tones={tones} counts={toneCounts} onToggle={toggleTone} />
           </div>
         </div>
         <div className={`${COLS} items-center rounded-xl bg-white border border-gray-200 shadow-sm py-1`}>
-          <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">{dayLabel(days[0])} – {dayLabel(days[SLOTS - 1])}</span>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span className="whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-gray-500">{dayLabel(days[0])} – {dayLabel(days[SLOTS - 1])}</span>
+            <span className="flex items-center gap-2 text-xs text-gray-600">
+              {(Object.keys(KINDS) as Kind[]).map((k) => <span key={k} className="flex items-center gap-1"><Badge letter={KINDS[k].letter} color={KINDS[k].fill.planned} />{KINDS[k].label}</span>)}
+            </span>
+          </div>
           <div className="flex">
             {days.map((d, i) => {
               const isToday = i === todaySlot;
@@ -122,7 +140,7 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }>
       {groups.length === 0 && <p className="text-center text-gray-500 py-10 text-sm">No tickets to show.</p>}
       {groups.map(([name, list]) => {
         const open = isOpen(name);
-        const overdue = list.filter((i) => toneOf(i, today) === 'overdue').length;
+        const overdue = list.filter((i) => toneOf(i) === 'overdue').length;
         return (
           <section key={name} className="border border-gray-200 rounded-xl bg-white">
             <button onClick={() => setToggled((t) => ({ ...t, [name]: !open }))} aria-expanded={open} className="flex w-full items-center gap-2 px-4 py-2.5 text-left">
@@ -132,7 +150,7 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }>
               {overdue > 0 && <span className="text-xs rounded-full bg-red-100 text-red-700 px-2 py-0.5">{overdue} overdue</span>}
             </button>
             {open && list.map((i) => {
-              const due = dayOf(i.dueDate); const rel = dayOf(i.releaseDate); const uat = dayOf(i.plannedUatDate); const tone = toneOf(i, today);
+              const due = dayOf(i.dueDate); const rel = dayOf(i.releaseDate); const uat = dayOf(i.plannedUatDate); const tone = toneOf(i);
               const marks = ([['due', due], ['uat', uat], ['release', rel]] as const).filter((m): m is readonly [Kind, number] => m[1] !== null);
               const spots = new Map<number, (readonly [Kind, number])[]>();
               for (const m of marks) spots.set(clamp(at(m[1])), [...(spots.get(clamp(at(m[1]))) ?? []), m]);

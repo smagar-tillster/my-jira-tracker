@@ -8,15 +8,8 @@ export const dayLabel = (day: number): string => new Date(day * 86400000).toLoca
 /** The Monday of the week the day is in (day 0 was a Thursday). */
 export const mondayOf = (day: number): number => day - ((day + 3) % 7);
 
-export interface TimelineTicket { dueDate?: string | null; releaseDate?: string | null; plannedUatDate?: string | null; statusCategory: string }
+export interface TimelineTicket { dueDate?: string | null; releaseDate?: string | null; plannedUatDate?: string | null }
 export type Tone = 'done' | 'overdue' | 'planned';
-
-/** Done wins; then past its due date. */
-export const toneOf = (t: TimelineTicket, today: number): Tone => {
-  if (t.statusCategory === 'Done') return 'done';
-  const due = dayOf(t.dueDate);
-  return due !== null && due < today ? 'overdue' : 'planned';
-};
 
 /** The axis is two working weeks. */
 export const SLOTS = 10;

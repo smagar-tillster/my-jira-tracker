@@ -2,25 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { JiraIssue } from '../../types';
 import { parseLocalDate } from '../../utils/dateUtils';
 import { splitClients } from '../../services/dataProcessor';
-import { bucketOf, BUCKET_PILL } from '../../utils/statusBuckets';
+import { bucketOf } from '../../utils/statusBuckets';
+import DateChips, { CHIP } from './DateChips';
 import { buildBoard, chipTone, ChipTone, DEFAULT_TONES } from '../../utils/dueBoard';
 
 type DateType = 'dueDate' | 'releaseDate' | 'plannedUatDate';
 const DATE_LABEL: Record<DateType, string> = { dueDate: 'Due date', releaseDate: 'Release date', plannedUatDate: 'UAT date' };
-
-// Chip colors: the same buckets as the status pills in the list (Aligned orange, Blocked gray, Done green), and red when late
-const CHIP: Record<ChipTone, string> = {
-  overdue: 'bg-red-100 text-red-800 ring-1 ring-red-300',
-  done: BUCKET_PILL.done,
-  blocked: BUCKET_PILL.blocked,
-  aligned: BUCKET_PILL.aligned,
-};
-const LEGEND: { tone: ChipTone; label: string; hint: string }[] = [
-  { tone: 'aligned', label: 'Aligned', hint: 'In progress and not blocked (To Do, Backlog, In Development, Code Review, ...)' },
-  { tone: 'blocked', label: 'Blocked', hint: 'Status Blocked or Waiting (for Client, for Clarification)' },
-  { tone: 'done', label: 'Done', hint: 'Ready for QA and everything after it' },
-  { tone: 'overdue', label: 'Overdue', hint: 'The date is before today and the ticket is not done' },
-];
 
 const short = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const dateOfIssue = (i: JiraIssue, type: DateType): Date | null => {
@@ -53,21 +40,7 @@ const DueDateBoard: React.FC<{ issues: JiraIssue[]; dateType?: DateType }> = ({ 
       {/* Date chip filters: click a color to show or hide those tickets */}
       <div className="flex items-center gap-2 text-xs text-gray-600 flex-wrap">
         <span className="font-medium text-gray-700 mr-1">Date chip:</span>
-        {LEGEND.map(l => {
-          const on = tones.has(l.tone);
-          return (
-            <button
-              key={l.tone}
-              onClick={() => toggleTone(l.tone)}
-              aria-pressed={on}
-              title={`${l.hint}\n${on ? 'Click to hide' : 'Click to show'}`}
-              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-full ring-1 transition-colors ${on ? 'bg-white ring-gray-300 text-gray-800' : 'bg-transparent ring-gray-200 text-gray-400 line-through'}`}
-            >
-              <span className={`inline-block w-3 h-3 rounded ${on ? CHIP[l.tone] : 'ring-1 ring-gray-300'}`} />
-              {l.label} <span className="no-underline text-gray-500">{toneCounts[l.tone]}</span>
-            </button>
-          );
-        })}
+        <DateChips tones={tones} counts={toneCounts} onToggle={toggleTone} />
         <span className="ml-auto text-gray-500">By {label.toLowerCase()} · {total} ticket{total === 1 ? '' : 's'}</span>
       </div>
 
