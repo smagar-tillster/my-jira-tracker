@@ -3,7 +3,7 @@ import { JiraIssue } from '../../types';
 import { splitClients } from '../../services/dataProcessor';
 import DateChips from './DateChips';
 import { bucketOf } from '../../utils/statusBuckets';
-import { ChipTone, chipTone } from '../../utils/dueBoard';
+import { ChipTone, chipTone, DEFAULT_TONES } from '../../utils/dueBoard';
 import { parseLocalDate } from '../../utils/dateUtils';
 import { jiraApi, jiraIcon } from '../../services/api';
 import { SLOTS, DateField, Tone, dayLabel, dayOf, groupByTenant, missingDates, mondayOf, slotOf, sprintStartOf, todayDay, workingDays } from '../../utils/timeline';
@@ -41,7 +41,7 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }>
   const [stars, setStars] = useState<Record<string, boolean>>({});
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
 
-  const [tones, setTones] = useState<Set<ChipTone>>(new Set<ChipTone>(['aligned', 'blocked', 'done', 'overdue']));
+  const [tones, setTones] = useState<Set<ChipTone>>(new Set(DEFAULT_TONES));
   const undated = useMemo(() => missingDates(issues, missing), [issues, missing]);
   const toneCounts = useMemo(() => {
     const n: Record<ChipTone, number> = { aligned: 0, blocked: 0, done: 0, overdue: 0 };
