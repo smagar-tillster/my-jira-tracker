@@ -10,14 +10,13 @@ import { jiraApi } from '../services/api';
 import ListView from './views/ListView';
 import DueDateBoard from './views/DueDateBoard';
 import AdditionalFilters from './tasks/AdditionalFilters';
-import StatusFilterGroup from './tasks/StatusFilterGroup';
+import StatusDropdown from './tasks/StatusDropdown';
+import ViewDropdown from './tasks/ViewDropdown';
 import FilterIcon from './tasks/FilterIcon';
-import ViewModeButton from './tasks/ViewModeButton';
 import FiltersToggle from './tasks/FiltersToggle';
-import { useStatusDensity } from './tasks/useStatusDensity';
-import { BoardDatePicker, RegionOptions } from './tasks/ViewOptions';
-import { BTN, EMPTY_QUICK, FILTERS_OPEN_KEY, QuickKey, QuickState, activeFilterCount, anyFilterActive, countByStatusCategory, parseFiltersOpen, scopeBySource, stateClass, viewHasOptions, viewSuffix } from '../utils/taskFilters';
+import { BTN, EMPTY_QUICK, FILTERS_OPEN_KEY, QuickKey, QuickState, ViewMode, activeFilterCount, anyFilterActive, countByStatusCategory, parseFiltersOpen, scopeBySource, stateClass } from '../utils/taskFilters';
 import RegionView from './views/RegionView';
+import TimelineView from './views/TimelineView';
 
 // Simple hook that returns a value that only updates after `delay` ms of no changes
 function useDebounce<T>(value: T, delay: number): T {
@@ -154,7 +153,7 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
   const [visibleColumns] = useState<Column[]>(LIST_COLUMNS);
   const [sortConfig, setSortConfig]   = useState<SortConfig>({ column: 'dueDate', direction: 'desc' });
   const [groupConfig, setGroupConfig] = useState<GroupConfig>({ column: null, direction: 'asc' });
-  const [viewMode, setViewMode]       = useState<'list' | 'board' | 'region'>('list');
+  const [viewMode, setViewMode]       = useState<ViewMode>('list');
   const [boardDateType, setBoardDateType] = useState<'dueDate' | 'releaseDate' | 'plannedUatDate'>('dueDate');
   const [localFullScreen, setLocalFullScreen]   = useState(false);
   const fullScreenMode = fullScreen ?? localFullScreen;
@@ -266,7 +265,6 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
   const toggleQuick = (key: QuickKey) => quickSetters[key](v => !v);
   const filtersActive = anyFilterActive({ filters, searchTerm, quick });
   const filterCount = activeFilterCount({ filters, searchTerm, quick });
-  const { lineRef, density: statusDensity } = useStatusDensity(!fullScreenMode && filtersOpen);
   const toggleFilters = () => {
     const next = !filtersOpen;
     setFiltersOpen(next);
@@ -480,7 +478,7 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
             {/* Row 2 (line 1) – Source pills, status buttons, view mode, Group By */}
             {/* Layers: line 1 is 48 and line 2 is 47, above every table header (the Region header is 40, the List header 20) so no menu opens behind one,
                 line 1 above line 2 so the Group By menu opens over the filter row, and both below the Jira filter (50) so its menu opens over this line */}
-            <div ref={lineRef} data-toolbar="line1" className="flex gap-1.5 items-center flex-wrap min-w-0 relative z-[48]">
+            <div data-toolbar="line1" className="flex gap-1.5 items-center flex-wrap min-w-0 relative z-[48]">
               {/* Source filter pills: a little more compact than the other buttons, to leave room on this line when the Board button shows its date */}
               <div className="flex rounded-lg border border-gray-300 overflow-hidden text-sm font-medium">
                 {(['all', 'sprint', 'me'] as SourceFilter[]).map(s => (
@@ -498,24 +496,13 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
 
               <div className="h-6 w-px bg-gray-300" />
 
-              {/* Status buttons: right after All, Sprint and Me */}
-              <StatusFilterGroup density={statusDensity} counts={statusCounts} active={effectiveSCFilter} onToggle={toggleStatusCat} />
+              {/* Status and View: one button each, to keep the line short */}
+              <StatusDropdown counts={statusCounts} active={effectiveSCFilter} onToggle={toggleStatusCat} open={openDropdown === 'statusCat'}
+                onToggleOpen={() => setOpenDropdown(openDropdown === 'statusCat' ? null : 'statusCat')} onClose={() => setOpenDropdown(null)} />
 
-              <div className="h-6 w-px bg-gray-300" />
-
-
-              {/* View mode: Board and Region open a small popover with their options when clicked again, like Additional Filters */}
-              {(['list','board','region'] as const).map(mode => (
-                <ViewModeButton key={mode}
-                  label={mode === 'list' ? '📋 List' : mode === 'board' ? '🗂 Board' : '🌎 Region'}
-                  suffix={viewSuffix(mode, boardDateType)} active={viewMode === mode} hasOptions={viewHasOptions(mode)} open={openDropdown === mode}
-                  onSelect={() => { setViewMode(mode); setOpenDropdown(null); }}
-                  onToggleOpen={() => setOpenDropdown(openDropdown === mode ? null : mode)}
-                  onClose={() => setOpenDropdown(null)}>
-                  {mode === 'board' && <BoardDatePicker value={boardDateType} onPick={dt => { setBoardDateType(dt); setOpenDropdown(null); }} />}
-                  {mode === 'region' && <RegionOptions onManage={() => { setShowRegionManager(true); setOpenDropdown(null); }} />}
-                </ViewModeButton>
-              ))}
+              <ViewDropdown view={viewMode} boardDate={boardDateType} open={openDropdown === 'view'}
+                onToggleOpen={() => setOpenDropdown(openDropdown === 'view' ? null : 'view')} onClose={() => setOpenDropdown(null)}
+                onView={setViewMode} onBoardDate={setBoardDateType} onManageRegions={() => setShowRegionManager(true)} />
 
               <div className="h-6 w-px bg-gray-300" />
 
@@ -609,6 +596,8 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
             feTeamMembers={feTeamMembers} onToggleFETeam={toggleFETeamMember} />
         ) : viewMode === 'board' ? (
           <DueDateBoard issues={sortedIssues} dateType={boardDateType} />
+        ) : viewMode === 'timeline' ? (
+          <TimelineView issues={sortedIssues} sprintIssues={effectiveSprintIssues} />
         ) : (
           <RegionView issues={sortedIssues} regions={clientRegions} visibleColumns={visibleColumns}
             sortConfig={sortConfig} onSort={handleSort} onToggleFilterValue={toggleFilterValue}
