@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { JiraIssue } from '../../types';
 import { splitClients } from '../../services/dataProcessor';
 import DateChips from './DateChips';
@@ -66,6 +66,23 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }>
     </>
   );
 
+  // The ticket column scrolls sideways as one: every row's cell has the width of the longest one and follows whichever is scrolled
+  const root = useRef<HTMLDivElement>(null);
+  const scrollX = useRef(0);
+  const cells = () => Array.from(root.current?.querySelectorAll<HTMLElement>('[data-ticket-cell]') ?? []);
+  const follow = (e: React.UIEvent<HTMLDivElement>) => {
+    const x = e.currentTarget.scrollLeft;
+    if (x === scrollX.current) return;
+    scrollX.current = x;
+    for (const c of cells()) if (c !== e.currentTarget) c.scrollLeft = x;
+  };
+  useLayoutEffect(() => {
+    root.current?.style.setProperty('--ticket-w', '0px');
+    const widest = Math.max(0, ...cells().map((c) => (c.firstElementChild as HTMLElement).offsetWidth));
+    root.current?.style.setProperty('--ticket-w', `${widest}px`);
+    for (const c of cells()) c.scrollLeft = scrollX.current;   // a card just opened starts where the others are
+  });
+
   const starred = (i: JiraIssue) => stars[i.key] ?? Boolean(i.important);
   const toggleStar = async (i: JiraIssue) => {
     const next = !starred(i);
@@ -91,7 +108,7 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }>
   };
 
   return (
-    <div className="p-3 space-y-3">
+    <div ref={root} className="p-3 space-y-3">
       {/* controls and dates stay put while the tenants scroll under them */}
       <div className="sticky top-0 z-30 -mx-3 -mt-3 px-3 pt-3 pb-1 bg-gray-50 border-b border-gray-200 space-y-2">
         <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap">
@@ -157,14 +174,16 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }>
               const places = [...spots.keys()];
               return (
                 <div key={i.key} className={`${COLS} items-center py-1 border-t border-gray-100 hover:bg-gray-50`}>
-                  <div className="min-w-0 flex items-center gap-2 text-xs">
+                  <div data-ticket-cell onScroll={follow} className="min-w-0 self-stretch -my-1 flex items-center overflow-x-auto overscroll-x-contain border-r border-indigo-200 shadow-[8px_0_8px_-8px_rgba(79,70,229,0.35)] [scrollbar-width:none]">
+                  <div className="flex w-max shrink-0 items-center gap-2 pr-2 text-xs whitespace-nowrap" style={{ minWidth: 'var(--ticket-w)' }}>
                     <button onClick={() => toggleStar(i)} aria-pressed={starred(i)} aria-label="Important" title={starred(i) ? 'Remove Imp' : 'Mark Imp'}
                       className={`shrink-0 w-3 -mr-1 text-xs leading-none ${starred(i) ? 'text-amber-500' : 'text-gray-300 hover:text-amber-400'}`}>★</button>
                     {i.issueTypeIcon
                       ? <img src={jiraIcon(i.issueTypeIcon)} alt={i.issueType} title={i.issueType} className="shrink-0 w-4 h-4" />
                       : <span title={i.issueType} aria-label={i.issueType} className="shrink-0 w-4 h-4 rounded bg-gray-200 text-gray-600 text-[10px] font-semibold flex items-center justify-center">{i.issueType.charAt(0)}</span>}
                     <a href={i.url} target="_blank" rel="noreferrer" className="shrink-0 font-medium text-blue-700 hover:underline">{i.key}</a>
-                    <span className={`flex-1 truncate rounded px-1.5 py-0.5 text-gray-800 ${starred(i) ? 'bg-gradient-to-r from-amber-200 via-amber-100 to-amber-50/0' : ''}`} title={`${i.summary} · ${i.status}`}>{i.summary}</span>
+                    <span className={`flex-1 rounded px-1.5 py-0.5 text-gray-800 ${starred(i) ? 'bg-gradient-to-r from-amber-200 via-amber-100 to-amber-50/0' : ''}`} title={`${i.summary} · ${i.status}`}>{i.summary}</span>
+                  </div>
                   </div>
                   <div className="relative h-6">
                     {grid}
