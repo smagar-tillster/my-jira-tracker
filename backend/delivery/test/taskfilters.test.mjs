@@ -53,29 +53,15 @@ test('the status buttons come in a fixed order, In Progress, Done, To Do, with a
   assert.ok(Object.values(T.STATUS_ICONS).every((i) => i.length > 0));
 });
 
-test('the Board is built on one of three dates, offered in a fixed order, and its button says which; Board and Region have options, List does not', () => {
+test('the View button names the view, and the date for the Board; the Status button stays short', () => {
   assert.deepEqual(T.BOARD_DATES.map((d) => [d.key, d.label]), [['dueDate', 'Due Date'], ['releaseDate', 'Release Date'], ['plannedUatDate', 'UAT Date']]);
-  assert.equal(T.boardDateLabel('releaseDate'), 'Release Date');
-  assert.equal(T.viewSuffix('board', 'plannedUatDate'), 'UAT Date');
-  assert.equal(T.viewSuffix('list', 'dueDate'), undefined);
-  assert.equal(T.viewSuffix('region', 'dueDate'), undefined);
-  assert.deepEqual(['list', 'board', 'region'].map(T.viewHasOptions), [false, true, true]);
-});
-
-test('Done shows an icon and the count, In Progress and To Do keep their words, and the buttons shrink one step at a time only when they did not fit', () => {
-  assert.deepEqual([0, 1, 2].map((d) => T.nextDensity(d, false)), [0, 1, 2]);                 // they fit: stay as they are
-  assert.deepEqual([0, 1, 2].map((d) => T.nextDensity(d, true)), [1, 2, 2]);                  // they wrapped: one step smaller, and no further than 2
-  assert.equal(T.STATUS_ICONS['In Progress'], '⏳');                                          // the pending icon
-  assert.equal(T.statusText('In Progress', 198), '⏳ In Progress 198');                         // the pending icon and the words
-  assert.equal(T.statusText('Done', 189), '✅ 189');                                           // the only one without words
-  assert.equal(T.statusText('To Do', 115), '📝 To Do 115');                                    // words kept
-  assert.equal(T.statusText('Blocked', 3), 'Blocked 3');                                        // another category keeps its words, and has no icon
-  assert.deepEqual([...T.STATUS_ICON_ONLY], ['Done']);
-  assert.ok(T.statusButtonClass(true, 0).startsWith(T.BTN) && T.statusButtonClass(true, 0).includes('bg-blue-600'));
-  assert.ok(T.statusButtonClass(false, 1).includes('text-xs') && T.statusButtonClass(false, 1).includes('bg-gray-200'));
-  assert.ok(T.statusButtonClass(false, 2).includes('text-[11px]') && !T.statusButtonClass(false, 2).includes('text-xs'));
-  const px = (d) => /px-(\d(?:\.5)?)/.exec(T.statusButtonClass(true, d))[1];
-  assert.ok(Number(px(0)) > Number(px(1)) && Number(px(1)) > Number(px(2)));                    // each step is smaller
+  assert.deepEqual(T.VIEWS.map((v) => v.key), ['list', 'board', 'region']);
+  assert.equal(T.viewButtonLabel('list', 'dueDate'), '📋 List');
+  assert.equal(T.viewButtonLabel('board', 'plannedUatDate'), '🗂 Board · UAT Date');
+  assert.equal(T.viewButtonLabel('region', 'dueDate'), '🌎 Region');
+  assert.equal(T.statusButtonLabel([]), 'Status');
+  assert.equal(T.statusButtonLabel(['Done']), 'Status: Done');
+  assert.equal(T.statusButtonLabel(['In Progress', 'To Do']), 'Status (2)');
 });
 
 test('the toolbar lines sit above every table header, so a menu never opens behind one, and below the Jira filter', async () => {
@@ -157,7 +143,6 @@ test('full screen is controlled by App: an X centered in the header bar and Esca
   assert.match(app, /fullScreen=\{tasksFullScreen\}\s*onFullScreenChange=\{setTasksFullScreen\}/);                          // handed to the Tasks page
   assert.ok(!/Exit Full Screen/.test(tracker));                                                                               // the floating button is gone
   assert.match(tracker, /const fullScreenMode = fullScreen \?\? localFullScreen;/);                                            // the page works without the props too
-  assert.match(tracker, /useStatusDensity\(!fullScreenMode && filtersOpen\)/);                                                 // measuring is skipped while the toolbar is hidden
 });
 
 test('Clear Filters is a small red button with an icon, so it stands out as the reset action', async () => {
@@ -197,26 +182,16 @@ test('while refreshing, the shimmer covers the whole toolbar: its layer is above
   for (const row of ['top', 'line1', 'line2']) assert.ok(shimmer.includes(`data-shimmer="${row}"`), row);   // the same three rows as the toolbar
 });
 
-test('line 1 is All, Sprint, Me, then the status buttons, then List, Board, Region, then Group By, with a separator between the groups', async () => {
+test('line 1 is All, Sprint, Me, then the Status and View buttons, then Group By, with a separator between the groups', async () => {
   const fs = await import('node:fs');
   const src = fs.readFileSync(new URL('../../../frontend/src/components/JiraTasksTracker.tsx', import.meta.url), 'utf8');
   const start = src.indexOf('data-toolbar="line1"');
   const line1 = src.slice(start, src.indexOf('data-toolbar="line2"'));
   const at = (s) => line1.indexOf(s);
-  assert.ok(at('Source filter pills') > -1 && at('Source filter pills') < at('<StatusFilterGroup'));
-  assert.ok(at('<StatusFilterGroup') < at('<ViewModeButton'));
-  assert.ok(at('<ViewModeButton') < at('Group By{'));
-  assert.equal((line1.match(/<div className="h-6 w-px bg-gray-300" \/>/g) || []).length, 3);                       // one between each pair of groups
   const seps = [...line1.matchAll(/<div className="h-6 w-px bg-gray-300" \/>/g)].map((m) => m.index);
-  assert.ok(at('Source filter pills') < seps[0] && seps[0] < at('<StatusFilterGroup') && at('<StatusFilterGroup') < seps[1] && seps[1] < at('<ViewModeButton') && at('<ViewModeButton') < seps[2] && seps[2] < at('Group By{'));
-});
-
-test('the self-fit watches whether line 1 wraps (its last item below its first), not one particular group, so it still works with Group By last', async () => {
-  const fs = await import('node:fs');
-  const hook = fs.readFileSync(new URL('../../../frontend/src/components/tasks/useStatusDensity.ts', import.meta.url), 'utf8');
-  assert.match(hook, /const last = line\?\.lastElementChild/);
-  assert.match(hook, /last\.offsetTop >= first\.offsetTop \+ first\.offsetHeight/);
-  assert.ok(!/statusRef/.test(hook));
+  assert.equal(seps.length, 2);
+  assert.ok(at('Source filter pills') > -1 && at('Source filter pills') < seps[0] && seps[0] < at('<StatusDropdown'));
+  assert.ok(at('<StatusDropdown') < at('<ViewDropdown') && at('<ViewDropdown') < seps[1] && seps[1] < at('Group By{'));
 });
 
 test('the status counts follow All, Sprint and Me: the scope keeps the tickets of that source, and the three standard statuses are always there', async () => {

@@ -59,8 +59,6 @@ export const stateClass = (on: boolean): string => (on ? ON : OFF);
 /** The status buttons in a fixed order, with an icon each. Any other category Jira sends comes after these, in name order, without an icon. */
 export const STATUS_ORDER = ['In Progress', 'Done', 'To Do'];
 export const STATUS_ICONS: Record<string, string> = { 'In Progress': '⏳', 'Done': '✅', 'To Do': '📝' };
-/** Done shows the icon and the count only (the name is in the tooltip and the screen reader label); In Progress, To Do and any other category keep their words. */
-export const STATUS_ICON_ONLY = new Set(['Done']);
 export const orderedStatuses = (counts: Record<string, number>): [string, number][] => {
   const known = STATUS_ORDER.filter((c) => c in counts).map((c): [string, number] => [c, counts[c]]);
   const rest = Object.keys(counts).filter((c) => !STATUS_ORDER.includes(c)).sort().map((c): [string, number] => [c, counts[c]]);
@@ -75,31 +73,19 @@ export const BOARD_DATES: { key: BoardDate; label: string }[] = [
 ];
 export const boardDateLabel = (key: BoardDate): string => BOARD_DATES.find((d) => d.key === key)?.label ?? key;
 
-/** What a view button shows after its name: the Board says which date it is built on. */
-export const viewSuffix = (mode: 'list' | 'board' | 'region', boardDate: BoardDate): string | undefined => (mode === 'board' ? boardDateLabel(boardDate) : undefined);
-/** Board and Region have options (the date; Manage Regions); List does not. */
-export const viewHasOptions = (mode: 'list' | 'board' | 'region'): boolean => mode !== 'list';
-
-// ---------------------------------------------------------------- fitting the status buttons on the first line
-/** 0 = full size; 1 = smaller type and padding; 2 = smaller still. The text does not change with the size: only the size changes. */
-export type StatusDensity = 0 | 1 | 2;
-
-/** The next smaller step when the buttons did not fit on the line, else the same step. */
-export const nextDensity = (current: StatusDensity, wrapped: boolean): StatusDensity => (wrapped && current < 2 ? ((current + 1) as StatusDensity) : current);
-
-/** "⏳ In Progress 198", "✅ 189" for Done, "📝 To Do 115": the icon, the count, and the words everywhere except Done. */
-export const statusText = (category: string, count: number): string => {
-  const icon = STATUS_ICONS[category];
-  if (icon && STATUS_ICON_ONLY.has(category)) return `${icon} ${count}`;
-  return `${icon ? `${icon} ` : ''}${category} ${count}`;
+export type ViewMode = 'list' | 'board' | 'region';
+export const VIEWS: { key: ViewMode; icon: string; label: string }[] = [
+  { key: 'list', icon: '📋', label: 'List' }, { key: 'board', icon: '🗂', label: 'Board' }, { key: 'region', icon: '🌎', label: 'Region' },
+];
+/** What the View button says: the view, and for the Board the date it is built on. */
+export const viewButtonLabel = (view: ViewMode, boardDate: BoardDate): string => {
+  const v = VIEWS.find((x) => x.key === view) ?? VIEWS[0];
+  return `${v.icon} ${v.label}${view === 'board' ? ` · ${boardDateLabel(boardDate)}` : ''}`;
 };
 
-const SIZES: Record<StatusDensity, string> = {
-  0: BTN,
-  1: 'px-2 py-1 rounded-lg text-xs font-medium transition-colors',
-  2: 'px-1.5 py-0.5 rounded-md text-[11px] font-medium transition-colors',
-};
-export const statusButtonClass = (on: boolean, density: StatusDensity): string => `${SIZES[density]} whitespace-nowrap ${stateClass(on)}`;
+// ---------------------------------------------------------------- the Status button
+/** "Status: In Progress" for one, "Status (2)" for more, "Status" for none: short, so the first line stays on one row. */
+export const statusButtonLabel = (active: readonly string[]): string => (active.length === 1 ? `Status: ${active[0]}` : active.length ? `Status (${active.length})` : 'Status');
 
 // ---------------------------------------------------------------- the All / Sprint / Me scope, and the counts on the status buttons
 export type SourceScope = 'all' | 'sprint' | 'me';
