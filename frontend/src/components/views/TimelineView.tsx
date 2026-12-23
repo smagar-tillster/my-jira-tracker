@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { JiraIssue } from '../../types';
 import { splitClients } from '../../services/dataProcessor';
-import { jiraIcon } from '../../services/api';
+import { jiraApi, jiraIcon } from '../../services/api';
 import { SLOTS, DateField, Tone, dayLabel, dayOf, groupByTenant, missingDates, mondayOf, slotOf, sprintStartOf, todayDay, toneOf, workingDays } from '../../utils/timeline';
 
 // due is blue, planned UAT purple, release green; an overdue ticket turns its badges and line red; a done one is gray
@@ -31,6 +31,7 @@ const MISSING: [DateField, string][] = [['plannedUatDate', 'No UAT'], ['dueDate'
 const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }> = ({ issues, sprintIssues }) => {
   const today = todayDay();
   const [missing, setMissing] = useState<DateField[]>([]);
+  const [stars, setStars] = useState<Record<string, boolean>>({});
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
 
   const shown = useMemo(() => missingDates(issues, missing), [issues, missing]);
@@ -49,6 +50,14 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }>
       {todaySlot >= 0 && todaySlot < SLOTS && <span className="absolute -inset-y-1 w-0.5 -translate-x-1/2 bg-blue-600" style={{ left: `${at(today)}%` }} />}
     </>
   );
+
+  const starred = (i: JiraIssue) => stars[i.key] ?? Boolean(i.important);
+  const toggleStar = async (i: JiraIssue) => {
+    const next = !starred(i);
+    const set = (on: boolean) => { setStars((all) => ({ ...all, [i.key]: on })); i.important = on; };   // the ticket too, so the other views and the Imp filter agree
+    set(next);
+    try { await jiraApi.setIssueImportant(i.key, next); } catch { set(!next); }
+  };
 
   /** The badges that share a spot, side by side; hovering shows their dates. */
   const marker = (p: number, marks: (readonly [Kind, number])[], tone: Tone) => {
@@ -131,11 +140,13 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[] }>
               return (
                 <div key={i.key} className={`${COLS} items-center py-1 border-t border-gray-100 hover:bg-gray-50`}>
                   <div className="min-w-0 flex items-center gap-2 text-xs">
+                    <button onClick={() => toggleStar(i)} aria-pressed={starred(i)} aria-label="Important" title={starred(i) ? 'Remove Imp' : 'Mark Imp'}
+                      className={`shrink-0 w-3 -mr-1 text-xs leading-none ${starred(i) ? 'text-amber-500' : 'text-gray-300 hover:text-amber-400'}`}>★</button>
                     {i.issueTypeIcon
                       ? <img src={jiraIcon(i.issueTypeIcon)} alt={i.issueType} title={i.issueType} className="shrink-0 w-4 h-4" />
                       : <span title={i.issueType} aria-label={i.issueType} className="shrink-0 w-4 h-4 rounded bg-gray-200 text-gray-600 text-[10px] font-semibold flex items-center justify-center">{i.issueType.charAt(0)}</span>}
                     <a href={i.url} target="_blank" rel="noreferrer" className="shrink-0 font-medium text-blue-700 hover:underline">{i.key}</a>
-                    <span className="truncate text-gray-800" title={`${i.summary} · ${i.status}`}>{i.summary}</span>
+                    <span className={`flex-1 truncate rounded px-1.5 py-0.5 text-gray-800 ${starred(i) ? 'bg-gradient-to-r from-amber-200 via-amber-100 to-amber-50/0' : ''}`} title={`${i.summary} · ${i.status}`}>{i.summary}</span>
                   </div>
                   <div className="relative h-6">
                     {grid}
