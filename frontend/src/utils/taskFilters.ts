@@ -73,9 +73,10 @@ export const BOARD_DATES: { key: BoardDate; label: string }[] = [
 ];
 export const boardDateLabel = (key: BoardDate): string => BOARD_DATES.find((d) => d.key === key)?.label ?? key;
 
-export type ViewMode = 'list' | 'board' | 'region';
+export type ViewMode = 'list' | 'board' | 'region' | 'timeline';
 export const VIEWS: { key: ViewMode; icon: string; label: string }[] = [
   { key: 'list', icon: '📋', label: 'List' }, { key: 'board', icon: '🗂', label: 'Board' }, { key: 'region', icon: '🌎', label: 'Region' },
+  { key: 'timeline', icon: '📅', label: 'Timeline' },
 ];
 /** What the View button says: the view, and for the Board the date it is built on. */
 export const viewButtonLabel = (view: ViewMode, boardDate: BoardDate): string => {

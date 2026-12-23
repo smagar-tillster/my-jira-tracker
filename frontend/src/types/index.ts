@@ -13,6 +13,7 @@ export interface JiraIssue {
   created: string;
   updated: string;
   issueType: string;
+  issueTypeIcon?: string | null;
   labels: string[];
   components: string[];
   description: string;

@@ -55,7 +55,7 @@ test('the status buttons come in a fixed order, In Progress, Done, To Do, with a
 
 test('the View button names the view, and the date for the Board; the Status button stays short', () => {
   assert.deepEqual(T.BOARD_DATES.map((d) => [d.key, d.label]), [['dueDate', 'Due Date'], ['releaseDate', 'Release Date'], ['plannedUatDate', 'UAT Date']]);
-  assert.deepEqual(T.VIEWS.map((v) => v.key), ['list', 'board', 'region']);
+  assert.deepEqual(T.VIEWS.map((v) => v.key), ['list', 'board', 'region', 'timeline']);
   assert.equal(T.viewButtonLabel('list', 'dueDate'), '📋 List');
   assert.equal(T.viewButtonLabel('board', 'plannedUatDate'), '🗂 Board · UAT Date');
   assert.equal(T.viewButtonLabel('region', 'dueDate'), '🌎 Region');

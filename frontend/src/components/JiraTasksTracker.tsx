@@ -14,8 +14,9 @@ import StatusDropdown from './tasks/StatusDropdown';
 import ViewDropdown from './tasks/ViewDropdown';
 import FilterIcon from './tasks/FilterIcon';
 import FiltersToggle from './tasks/FiltersToggle';
-import { BTN, EMPTY_QUICK, FILTERS_OPEN_KEY, QuickKey, QuickState, activeFilterCount, anyFilterActive, countByStatusCategory, parseFiltersOpen, scopeBySource, stateClass } from '../utils/taskFilters';
+import { BTN, EMPTY_QUICK, FILTERS_OPEN_KEY, QuickKey, QuickState, ViewMode, activeFilterCount, anyFilterActive, countByStatusCategory, parseFiltersOpen, scopeBySource, stateClass } from '../utils/taskFilters';
 import RegionView from './views/RegionView';
+import TimelineView from './views/TimelineView';
 
 // Simple hook that returns a value that only updates after `delay` ms of no changes
 function useDebounce<T>(value: T, delay: number): T {
@@ -152,7 +153,7 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
   const [visibleColumns] = useState<Column[]>(LIST_COLUMNS);
   const [sortConfig, setSortConfig]   = useState<SortConfig>({ column: 'dueDate', direction: 'desc' });
   const [groupConfig, setGroupConfig] = useState<GroupConfig>({ column: null, direction: 'asc' });
-  const [viewMode, setViewMode]       = useState<'list' | 'board' | 'region'>('list');
+  const [viewMode, setViewMode]       = useState<ViewMode>('list');
   const [boardDateType, setBoardDateType] = useState<'dueDate' | 'releaseDate' | 'plannedUatDate'>('dueDate');
   const [localFullScreen, setLocalFullScreen]   = useState(false);
   const fullScreenMode = fullScreen ?? localFullScreen;
@@ -595,6 +596,8 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
             feTeamMembers={feTeamMembers} onToggleFETeam={toggleFETeamMember} />
         ) : viewMode === 'board' ? (
           <DueDateBoard issues={sortedIssues} dateType={boardDateType} />
+        ) : viewMode === 'timeline' ? (
+          <TimelineView issues={sortedIssues} sprintIssues={effectiveSprintIssues} />
         ) : (
           <RegionView issues={sortedIssues} regions={clientRegions} visibleColumns={visibleColumns}
             sortConfig={sortConfig} onSort={handleSort} onToggleFilterValue={toggleFilterValue}
