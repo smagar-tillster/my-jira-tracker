@@ -53,7 +53,7 @@ const DEFAULT_COLUMNS: Column[] = [
 // Columns shown in the List table. The others stay defined above, so their filters, sorting and group-by keep working; they are just
 // not shown (Source, Created, Status Category, Fix Version, Parent Summary, time tracking).
 const LIST_COLUMN_WIDTHS: Record<string, number> = {
-  important: 70, issueType: 92, key: 135, summary: 686, status: 195, assignee: 200,
+  important: 66, issueType: 80, key: 118, summary: 549, status: 150, assignee: 150,
   dueDate: 96, releaseDate: 96, plannedUatDate: 96, client: 104, components: 140, sprint: 170,
 };
 const LIST_COLUMNS: Column[] = DEFAULT_COLUMNS
