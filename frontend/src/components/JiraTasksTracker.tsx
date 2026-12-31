@@ -95,7 +95,7 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
 
   useEffect(() => {
     jiraApi.getSprints().then(setSprintOptions).catch(() => {});
-  }, []);
+  }, [sprintIssues]);   // again whenever the tickets reload, so a new sprint shows without a page reload
 
   const toggleSprintSelection = (name: string) =>
     setSelectedSprintNames(prev => prev.includes(name) ? prev.filter(n => n !== name) : [...prev, name]);
