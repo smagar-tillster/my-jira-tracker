@@ -3,8 +3,7 @@ import React, { useState, useEffect, useMemo, memo } from 'react';
 import ShimmerLoading from './ShimmerLoading';
 import { JiraIssue, Column, SortConfig, GroupConfig, JiraSprint } from '../types';
 import { filterIssues, sortIssues, groupIssues, mergeIssueSources } from '../services/dataProcessor';
-import { orderGroups, bucketOf } from '../utils/statusBuckets';
-import { parseLocalDate } from '../utils/dateUtils';
+import { orderGroups, bucketOf, epicOf } from '../utils/statusBuckets';
 import { useIssueFiltering } from '../hooks/useIssueFiltering';
 import { jiraApi } from '../services/api';
 import ListView from './views/ListView';
@@ -12,11 +11,14 @@ import DueDateBoard from './views/DueDateBoard';
 import AdditionalFilters from './tasks/AdditionalFilters';
 import StatusDropdown from './tasks/StatusDropdown';
 import ViewDropdown from './tasks/ViewDropdown';
-import FilterIcon from './tasks/FilterIcon';
-import FiltersToggle from './tasks/FiltersToggle';
-import { BTN, EMPTY_QUICK, FILTERS_OPEN_KEY, QuickKey, QuickState, ViewMode, activeFilterCount, anyFilterActive, countByStatusCategory, parseFiltersOpen, scopeBySource, stateClass } from '../utils/taskFilters';
+import { EMPTY_QUICK, QuickKey, QuickState, ViewMode, anyFilterActive, countByStatusCategory, scopeBySource } from '../utils/taskFilters';
 import RegionView from './views/RegionView';
 import TimelineView from './views/TimelineView';
+import { DropdownFilter } from './tasks/DropdownFilter';
+import GroupByMenu from './tasks/GroupByMenu';
+import SearchInput from './tasks/SearchInput';
+import { healthOf } from '../utils/health';
+import { todayDay } from '../utils/timeline';
 
 // Simple hook that returns a value that only updates after `delay` ms of no changes
 function useDebounce<T>(value: T, delay: number): T {
@@ -34,17 +36,19 @@ const DEFAULT_COLUMNS: Column[] = [
   { key: 'key',            label: 'Issue Key',         sortable: true,  filterable: true,  type: 'text',    width: 120 },
   { key: 'summary',        label: 'Summary',           sortable: true,  filterable: false, type: 'text',    width: 400 },
   { key: 'status',         label: 'Status',            sortable: true,  filterable: true,  type: 'status',  width: 140 },
+  { key: 'health',         label: 'Health',            sortable: true,  filterable: false, type: 'text',    width: 90 },
   { key: 'assignee',       label: 'Assignee',          sortable: true,  filterable: true,  type: 'assignee', width: 150 },
   { key: 'dueDate',        label: 'Due Date',          sortable: true,  filterable: true,  type: 'date',    width: 120 },
   { key: 'releaseDate',    label: 'Release Date',      sortable: true,  filterable: false, type: 'date',    width: 130 },
   { key: 'plannedUatDate', label: 'UAT Date',          sortable: true,  filterable: true,  type: 'date',    width: 120 },
   { key: 'client',         label: 'Client',            sortable: true,  filterable: true,  type: 'text',    width: 120 },
+  { key: 'epic',           label: 'Epic',              sortable: true,  filterable: false, type: 'text',    width: 220 },
   { key: 'components',     label: 'Components',        sortable: false, filterable: true,  type: 'array',   width: 200 },
+  { key: 'fixVersions',    label: 'Fix Version',       sortable: true,  filterable: true,  type: 'array',   width: 300 },
   { key: 'sprint',         label: 'Sprint',            sortable: true,  filterable: true,  type: 'text',    width: 200 },
   { key: 'source',         label: 'Source',            sortable: true,  filterable: false, type: 'text',    width: 100 },
   { key: 'created',        label: 'Created',           sortable: true,  filterable: false, type: 'date',    width: 120 },
   { key: 'statusCategory', label: 'Status Category',   sortable: true,  filterable: true,  type: 'text',    width: 140 },
-  { key: 'fixVersions',    label: 'Fix Version',       sortable: true,  filterable: true,  type: 'array',   width: 300 },
   { key: 'parentSummary',  label: 'Parent Summary',    sortable: true,  filterable: false, type: 'text',    width: 250 },
   { key: 'timeSpent',      label: 'Σ Time Spent',      sortable: true,  filterable: false, type: 'text',    width: 120 },
   { key: 'originalEstimate', label: 'Σ Original Est.', sortable: true,  filterable: false, type: 'text',    width: 150 },
@@ -53,14 +57,16 @@ const DEFAULT_COLUMNS: Column[] = [
 // Columns shown in the List table. The others stay defined above, so their filters, sorting and group-by keep working; they are just
 // not shown (Source, Created, Status Category, Fix Version, Parent Summary, time tracking).
 const LIST_COLUMN_WIDTHS: Record<string, number> = {
-  important: 66, issueType: 80, key: 118, summary: 549, status: 150, assignee: 150,
-  dueDate: 96, releaseDate: 96, plannedUatDate: 96, client: 104, components: 140, sprint: 170,
+  important: 66, issueType: 76, key: 112, summary: 500, status: 140, health: 90, assignee: 130,
+  dueDate: 72, releaseDate: 98, plannedUatDate: 72, client: 104, components: 140, fixVersions: 260,
 };
+// shorter headings, so the date columns only take the room a date needs
+const LIST_COLUMN_LABELS: Record<string, string> = { dueDate: 'Due', releaseDate: 'Release', plannedUatDate: 'UAT' };
 const LIST_COLUMNS: Column[] = DEFAULT_COLUMNS
   .filter(c => c.key in LIST_COLUMN_WIDTHS)
-  .map(c => ({ ...c, width: LIST_COLUMN_WIDTHS[c.key] }));
+  .map(c => ({ ...c, width: LIST_COLUMN_WIDTHS[c.key], label: LIST_COLUMN_LABELS[c.key] ?? c.label }));
 
-const GROUPABLE_COLUMN_KEYS = ['issueType','status','assignee','dueDate','releaseDate','plannedUatDate','client','fixVersions','source'] as const;
+const GROUPABLE_COLUMN_KEYS = ['issueType','status','assignee','dueDate','releaseDate','plannedUatDate','client','epic','fixVersions','source'] as const;
 const GROUPABLE_COLUMNS = DEFAULT_COLUMNS.filter(col => GROUPABLE_COLUMN_KEYS.includes(col.key as any));
 
 type SourceFilter = 'all' | 'sprint' | 'me';
@@ -145,7 +151,10 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
 
   // ── Source merge & deduplication ──────────────────────────────────────────
   const mergedIssues = useMemo<JiraIssue[]>(
-    () => mergeIssueSources(effectiveSprintIssues, myIssues),
+    () => {
+      const today = todayDay();
+      return mergeIssueSources(effectiveSprintIssues, myIssues).map((i) => ({ ...i, health: healthOf(i, bucketOf(i), today).rank, epic: epicOf(i) }));
+    },
     [effectiveSprintIssues, myIssues]
   );
 
@@ -153,15 +162,13 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
   const [visibleColumns] = useState<Column[]>(LIST_COLUMNS);
   const [sortConfig, setSortConfig]   = useState<SortConfig>({ column: 'dueDate', direction: 'desc' });
   const [groupConfig, setGroupConfig] = useState<GroupConfig>({ column: null, direction: 'asc' });
+  const [timelineGroup, setTimelineGroup] = useState<keyof JiraIssue | null>('client');   // the Timeline keeps its own Group By
   const [viewMode, setViewMode]       = useState<ViewMode>('list');
   const [boardDateType, setBoardDateType] = useState<'dueDate' | 'releaseDate' | 'plannedUatDate'>('dueDate');
   const [localFullScreen, setLocalFullScreen]   = useState(false);
   const fullScreenMode = fullScreen ?? localFullScreen;
   const setFullScreenMode = (on: boolean) => (onFullScreenChange ? onFullScreenChange(on) : setLocalFullScreen(on));
   // The two toolbar lines of filters can be folded away (the accordion beside Full Screen); the choice is remembered in this browser
-  const [filtersOpen, setFiltersOpen] = useState<boolean>(() => {
-    try { return parseFiltersOpen(window.localStorage.getItem(FILTERS_OPEN_KEY)); } catch { return true; }
-  });
   const [sourceFilter, setSourceFilter]         = useState<SourceFilter>('all');
 
   // Client → Region mapping (manually maintained; unmapped clients fall into 'Other')
@@ -184,8 +191,8 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
   // Quick-filter toggles
   const [showImportantOnly, setShowImportantOnly] = useState(false);
   const [showMyDayOnly, setShowMyDayOnly]         = useState(false);
-  const [showUrgentOnly, setShowUrgentOnly]       = useState(false);
-  const [showAttentionOnly, setShowAttentionOnly] = useState(false);
+  const [showOffTrackOnly, setShowOffTrackOnly]   = useState(false);
+  const [showAtRiskOnly, setShowAtRiskOnly]       = useState(false);
   const [showNoDueDate, setShowNoDueDate]         = useState(false);
   const [showFETeamOnly, setShowFETeamOnly]       = useState(false);
   const [showNoSubtasks, setShowNoSubtasks]       = useState(false);
@@ -197,7 +204,6 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
   const [typeSearch, setTypeSearch]           = useState('');
   const [sprintSearch, setSprintSearch]       = useState('');
   const [releaseSearch, setReleaseSearch]     = useState('');
-  const [groupBySearch, setGroupBySearch]     = useState('');
   const [clientSearch, setClientSearch]       = useState('');
   const [componentSearch, setComponentSearch] = useState('');
   const [assigneeSearch, setAssigneeSearch]   = useState('');
@@ -255,22 +261,15 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
 
   // The quick filters as one object, for the Additional Filters popover, its count and Clear Filters
   const quick: QuickState = {
-    important: showImportantOnly, myDay: showMyDayOnly, urgent: showUrgentOnly, attention: showAttentionOnly,
+    important: showImportantOnly, myDay: showMyDayOnly, offTrack: showOffTrackOnly, atRisk: showAtRiskOnly,
     noDueDate: showNoDueDate, noSubtasks: showNoSubtasks, feTeam: showFETeamOnly, unassigned: showUnassigned, claude: showClaude,
   };
   const quickSetters: Record<QuickKey, React.Dispatch<React.SetStateAction<boolean>>> = {
-    important: setShowImportantOnly, myDay: setShowMyDayOnly, urgent: setShowUrgentOnly, attention: setShowAttentionOnly,
+    important: setShowImportantOnly, myDay: setShowMyDayOnly, offTrack: setShowOffTrackOnly, atRisk: setShowAtRiskOnly,
     noDueDate: setShowNoDueDate, noSubtasks: setShowNoSubtasks, feTeam: setShowFETeamOnly, unassigned: setShowUnassigned, claude: setShowClaude,
   };
   const toggleQuick = (key: QuickKey) => quickSetters[key](v => !v);
   const filtersActive = anyFilterActive({ filters, searchTerm, quick });
-  const filterCount = activeFilterCount({ filters, searchTerm, quick });
-  const toggleFilters = () => {
-    const next = !filtersOpen;
-    setFiltersOpen(next);
-    if (!next) setOpenDropdown(null);                                   // a menu cannot stay open under a line that is hidden
-    try { window.localStorage.setItem(FILTERS_OPEN_KEY, next ? '1' : '0'); } catch { /* remembering the choice is optional */ }
-  };
   /** Clear Filters resets everything that filters: the dropdown and status filters, the search box and every quick filter (grouping is left alone). */
   const clearEverything = () => {
     clearAllFilters();
@@ -325,22 +324,6 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
 
   // Urgent and Attention look at the due date and the release date only, and never at tickets that are done (Ready for QA onward),
   // the same rule the Issue Key tint in the list uses, so the buttons and the colors always agree.
-  const isUrgent = (issue: JiraIssue): boolean => {
-    if (bucketOf(issue) === 'done') return false;
-    const tomorrow = new Date(); tomorrow.setHours(0,0,0,0); tomorrow.setDate(tomorrow.getDate() + 1);
-    const due = issue.dueDate ? new Date(issue.dueDate) : null;
-    const rel = issue.releaseDate && issue.releaseDate !== 'NA' ? parseLocalDate(issue.releaseDate) : null;
-    return Boolean((due && due <= tomorrow) || (rel && rel <= tomorrow));
-  };
-
-  const needsAttention = (issue: JiraIssue): boolean => {
-    if (bucketOf(issue) === 'done') return false;
-    const threeDays = new Date(); threeDays.setHours(0,0,0,0); threeDays.setDate(threeDays.getDate() + 3);
-    const due = issue.dueDate ? new Date(issue.dueDate) : null;
-    const rel = issue.releaseDate && issue.releaseDate !== 'NA' ? parseLocalDate(issue.releaseDate) : null;
-    return Boolean((due && due <= threeDays) || (rel && rel <= threeDays));
-  };
-
   // ── Memoized lookups (avoid recompute on every keystroke) ─────────────────
   // The status buttons count the tickets in the chosen scope (All, Sprint or Me), so they match the list when the scope changes
   const statusCounts = useMemo(
@@ -372,8 +355,10 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
     // 2. Quick-filter toggles
     if (showImportantOnly) r = r.filter(i => i.important);
     if (showMyDayOnly)     r = r.filter(i => i.myDay);
-    if (showUrgentOnly)    r = r.filter(i => isUrgent(i));
-    if (showAttentionOnly) r = r.filter(i => needsAttention(i)); // within 3 days, so it includes the urgent ones too
+    if (showOffTrackOnly || showAtRiskOnly) {   // a ticket is one or the other, so both on shows both
+      const today = todayDay();
+      r = r.filter(i => { const level = healthOf(i, bucketOf(i), today).level; return (showOffTrackOnly && level === 'off') || (showAtRiskOnly && level === 'risk'); });
+    }
     if (showNoDueDate)     r = r.filter(i => !i.dueDate);
     if (showFETeamOnly)    r = r.filter(i => feTeamMembers.includes(i.assignee));
     if (showNoSubtasks)    r = r.filter(i => i.issueType.toLowerCase() !== 'sub-task');
@@ -391,7 +376,7 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
     // Grouped lists: the group with the most aligned tickets first
     const g = groupConfig.column ? orderGroups(grouped, 'aligned-desc') : grouped;
     return { filteredIssues: f, sortedIssues: s, groupedIssues: g };
-  }, [mergedIssues, effectiveSprintIssues, myIssues, sourceFilter, showImportantOnly, showMyDayOnly, showUrgentOnly, showAttentionOnly, showNoDueDate, showFETeamOnly, showNoSubtasks, showUnassigned, showClaude, claudeSessions, feTeamMembers, filters, effectiveSCFilter, debouncedSearch, sortConfig, groupConfig]);
+  }, [mergedIssues, effectiveSprintIssues, myIssues, sourceFilter, showImportantOnly, showMyDayOnly, showOffTrackOnly, showAtRiskOnly, showNoDueDate, showFETeamOnly, showNoSubtasks, showUnassigned, showClaude, claudeSessions, feTeamMembers, filters, effectiveSCFilter, debouncedSearch, sortConfig, groupConfig]);
 
   // Pre-compute occurrence counts for dropdown options so countFn is O(1)
   const occurrenceCounts = useMemo(() => {
@@ -434,161 +419,140 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
           filter 50), so all of it is covered while loading, not only the parts that happen to sit lower. */}
       {isRefreshing && (
         <div className="absolute inset-0 z-[55] bg-gray-50">
-          <ShimmerLoading filtersOpen={filtersOpen} />
+          <ShimmerLoading />
         </div>
       )}
-      {!fullScreenMode && (
-        <div className="bg-white border-b border-gray-200 p-4">
-          <div className="flex flex-col gap-3">
+      {/* The filters scroll away with the list and its header then stays on top. They keep the window's width (100cqw) and place when the list is scrolled sideways */}
+      <div className="flex-1 overflow-auto [container-type:inline-size]">
+        <div className="w-fit min-w-full">
+          {!fullScreenMode && (
+            <div data-toolbar="all" className="sticky left-0 z-[45] w-[100cqw] bg-white border-b border-gray-200 px-3 py-1.5">
+              <div className="flex flex-col gap-1.5">
 
-            {/* Row 1 – Search (it takes the room that is left, so the row spans the full width), the Jira Filter, then Refresh and Full Screen */}
-            <div data-toolbar="top" className="flex items-center gap-2 min-w-0">
-              <div className="flex-1 min-w-0">
-                <input
-                  type="text"
-                  placeholder="Search by key, summary, assignee, type..."
-                  value={searchTerm}
-                  onChange={e => setSearchTerm(e.target.value)}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-              <div className="w-[232px] shrink-0">
-                <JiraFilterDropdown
-                  sprints={sprintOptions}
-                  selected={selectedSprintNames}
-                  onToggle={toggleSprintSelection}
-                  onGetData={handleGetData}
-                  loading={sprintQueryLoading}
-                  usingCustomQuery={usingCustomSprintQuery}
-                />
-              </div>
-              <button onClick={() => { usingCustomSprintQuery ? handleGetData() : onRefreshSprint(); onRefreshMe(); }}
-                title="Refresh" aria-label="Refresh"
-                className="px-2.5 py-1.5 bg-blue-500 text-white rounded-lg text-sm hover:bg-blue-600">🔄</button>
-              <button onClick={() => setFullScreenMode(true)}
-                title="Full Screen" aria-label="Full Screen"
-                className="px-2.5 py-1.5 bg-gray-700 text-white rounded-lg text-sm hover:bg-gray-800">⛶</button>
-              <FiltersToggle open={filtersOpen} count={filterCount} onToggle={toggleFilters} controls="tasks-filter-lines" />
-              {!filtersOpen && clearAndCount}
-            </div>
+                {/* Row 1 – Search (it takes the room that is left, so the row spans the full width), the Jira Filter, then Refresh and Full Screen */}
+                <div data-toolbar="top" className="flex items-center gap-2 min-w-0">
+                  <div className="flex-1 min-w-0">
+                    <SearchInput value={searchTerm} onChange={setSearchTerm} placeholder="Search by key, summary, assignee, type..." />
+                  </div>
+                  <div className="w-[232px] shrink-0">
+                    <JiraFilterDropdown
+                      sprints={sprintOptions}
+                      selected={selectedSprintNames}
+                      onToggle={toggleSprintSelection}
+                      onGetData={handleGetData}
+                      loading={sprintQueryLoading}
+                      usingCustomQuery={usingCustomSprintQuery}
+                    />
+                  </div>
+                  <button onClick={() => { usingCustomSprintQuery ? handleGetData() : onRefreshSprint(); onRefreshMe(); }}
+                    title="Refresh" aria-label="Refresh"
+                    className="px-2.5 py-1 bg-blue-500 text-white rounded-lg text-sm hover:bg-blue-600">🔄</button>
+                  <button onClick={() => setFullScreenMode(true)}
+                    title="Full Screen" aria-label="Full Screen"
+                    className="px-2.5 py-1 bg-gray-700 text-white rounded-lg text-sm hover:bg-gray-800">⛶</button>
+                </div>
 
-            {/* The two lines of filters and buttons: hidden, not removed, when the accordion is closed, so nothing they hold is lost */}
-            <div id="tasks-filter-lines" className={`flex flex-col gap-3 ${filtersOpen ? '' : 'hidden'}`}>
+                {/* The two lines of filters and buttons */}
+                <div id="tasks-filter-lines" className="flex flex-col gap-1.5">
 
-            {/* Row 2 (line 1) – Source pills, status buttons, view mode, Group By */}
-            {/* Layers: line 1 is 48 and line 2 is 47, above every table header (the Region header is 40, the List header 20) so no menu opens behind one,
-                line 1 above line 2 so the Group By menu opens over the filter row, and both below the Jira filter (50) so its menu opens over this line */}
-            <div data-toolbar="line1" className="flex gap-1.5 items-center flex-wrap min-w-0 relative z-[48]">
-              {/* Source filter pills: a little more compact than the other buttons, to leave room on this line when the Board button shows its date */}
-              <div className="flex rounded-lg border border-gray-300 overflow-hidden text-sm font-medium">
-                {(['all', 'sprint', 'me'] as SourceFilter[]).map(s => (
-                  <button
-                    key={s}
-                    onClick={() => setSourceFilter(s)}
-                    className={`px-2 py-1.5 text-[13px] transition-colors ${
-                      sourceFilter === s ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'
-                    }`}
-                  >
-                    {s === 'all' ? `All (${mergedIssues.length})` : s === 'sprint' ? `Sprint (${effectiveSprintIssues.length})` : `Me (${myIssues.length})`}
-                  </button>
-                ))}
-              </div>
-
-              <div className="h-6 w-px bg-gray-300" />
-
-              {/* Status and View: one button each, to keep the line short */}
-              <StatusDropdown counts={statusCounts} active={effectiveSCFilter} onToggle={toggleStatusCat} open={openDropdown === 'statusCat'}
-                onToggleOpen={() => setOpenDropdown(openDropdown === 'statusCat' ? null : 'statusCat')} onClose={() => setOpenDropdown(null)} />
-
-              <ViewDropdown view={viewMode} boardDate={boardDateType} open={openDropdown === 'view'}
-                onToggleOpen={() => setOpenDropdown(openDropdown === 'view' ? null : 'view')} onClose={() => setOpenDropdown(null)}
-                onView={setViewMode} onBoardDate={setBoardDateType} onManageRegions={() => setShowRegionManager(true)} />
-
-              <div className="h-6 w-px bg-gray-300" />
-
-              {/* Group By sits with the view buttons: it changes how the list is shown */}
-              <div className="relative z-40 filter-dropdown">
-                <button onClick={() => setOpenDropdown(openDropdown === 'groupby' ? null : 'groupby')}
-                  className={`${BTN} text-left ${stateClass(!!groupConfig.column)}`}>
-                  Group By{groupConfig.column ? ` (${DEFAULT_COLUMNS.find(c => c.key === groupConfig.column)?.label})` : '...'}
-                </button>
-                {openDropdown === 'groupby' && (
-                  <div className="absolute z-50 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg p-2 min-w-[200px] max-h-[300px] overflow-y-auto">
-                    <input type="text" placeholder="Search..." value={groupBySearch} onChange={e => setGroupBySearch(e.target.value)}
-                      className="w-full px-2 py-1 mb-2 border border-gray-300 rounded text-sm" onClick={e => e.stopPropagation()} />
-                    <div className="px-2 py-1 rounded cursor-pointer hover:bg-gray-100 text-sm"
-                      onClick={() => { handleGroup(null); setGroupBySearch(''); setOpenDropdown(null); }}>None</div>
-                    {GROUPABLE_COLUMNS.filter(c => c.label.toLowerCase().includes(groupBySearch.toLowerCase())).map(col => (
-                      <div key={col.key} className="px-2 py-1 rounded cursor-pointer hover:bg-gray-100 text-sm"
-                        onClick={() => { handleGroup(col.key); setGroupBySearch(''); setOpenDropdown(null); }}>{col.label}</div>
+                {/* Row 2 (line 1) – Source pills, status buttons, view mode, Group By */}
+                {/* Layers: line 1 is 48 and line 2 is 47, above every table header (the Region header is 40, the List header 20) so no menu opens behind one,
+                    line 1 above line 2 so the Group By menu opens over the filter row, and both below the Jira filter (50) so its menu opens over this line */}
+                <div data-toolbar="line1" className="flex gap-1.5 items-center flex-wrap min-w-0 relative z-[48]">
+                  {/* Source filter pills: a little more compact than the other buttons, to leave room on this line when the Board button shows its date */}
+                  <div className="flex rounded-lg border border-gray-300 overflow-hidden text-sm font-medium">
+                    {(['all', 'sprint', 'me'] as SourceFilter[]).map(s => (
+                      <button
+                        key={s}
+                        onClick={() => setSourceFilter(s)}
+                        className={`px-2 py-[3px] text-[13px] transition-colors ${
+                          sourceFilter === s ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'
+                        }`}
+                      >
+                        {s === 'all' ? `All (${mergedIssues.length})` : s === 'sprint' ? `Sprint (${effectiveSprintIssues.length})` : `Me (${myIssues.length})`}
+                      </button>
                     ))}
                   </div>
-                )}
+
+                  <div className="h-6 w-px bg-gray-300" />
+
+                  {/* Status and View: one button each, to keep the line short */}
+                  <StatusDropdown counts={statusCounts} active={effectiveSCFilter} onToggle={toggleStatusCat} open={openDropdown === 'statusCat'}
+                    onToggleOpen={() => setOpenDropdown(openDropdown === 'statusCat' ? null : 'statusCat')} onClose={() => setOpenDropdown(null)} />
+
+                  <ViewDropdown view={viewMode} boardDate={boardDateType} open={openDropdown === 'view'}
+                    onToggleOpen={() => setOpenDropdown(openDropdown === 'view' ? null : 'view')} onClose={() => setOpenDropdown(null)}
+                    onView={setViewMode} onBoardDate={setBoardDateType} onManageRegions={() => setShowRegionManager(true)} />
+
+                  <div className="h-6 w-px bg-gray-300" />
+
+                  {/* Group By sits with the view buttons: it changes how the list is shown */}
+                  <GroupByMenu columns={GROUPABLE_COLUMNS} value={viewMode === 'timeline' ? timelineGroup : groupConfig.column} open={openDropdown === 'groupby'}
+                    label={DEFAULT_COLUMNS.find(c => c.key === (viewMode === 'timeline' ? timelineGroup : groupConfig.column))?.label}
+                    onToggle={() => setOpenDropdown(openDropdown === 'groupby' ? null : 'groupby')}
+                    onChoose={(key) => { if (viewMode === 'timeline') setTimelineGroup(key); else handleGroup(key); setOpenDropdown(null); }} />
+                </div>
+
+                {/* Row 3 (line 2) – the dropdown filters, Additional Filters last, then Clear Filters and the count at the right end */}
+                <div data-toolbar="line2" className="flex flex-wrap gap-1.5 items-center relative z-[47] min-w-0">
+                  {/* Type filter */}
+                  <DropdownFilter label="Type" dropKey="type" search={typeSearch} setSearch={setTypeSearch}
+                    options={dropdownOptions.type}
+                    openDropdown={openDropdown} onOpen={handleDropdownOpen}
+                    isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('issueType', v)} />
+
+                  {/* Status filter */}
+                  <DropdownFilter label="Status" dropKey="status"
+                    options={dropdownOptions.status}
+                    openDropdown={openDropdown} onOpen={handleDropdownOpen}
+                    isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('status', v)} />
+
+                  {/* Assignee filter */}
+                  <DropdownFilter label="Assignee" dropKey="assignee" search={assigneeSearch} setSearch={setAssigneeSearch}
+                    options={dropdownOptions.assignee}
+                    openDropdown={openDropdown} onOpen={handleDropdownOpen}
+                    isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('assignee', v)} />
+
+                  {/* Sprint filter */}
+                  <DropdownFilter label="Sprint" dropKey="sprint" search={sprintSearch} setSearch={setSprintSearch}
+                    options={dropdownOptions.sprint}
+                    openDropdown={openDropdown} onOpen={handleDropdownOpen}
+                    isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('sprint', v)} />
+
+                  {/* Release filter */}
+                  <DropdownFilter label="Release" dropKey="release" search={releaseSearch} setSearch={setReleaseSearch}
+                    options={dropdownOptions.release}
+                    openDropdown={openDropdown} onOpen={handleDropdownOpen}
+                    isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('releaseDate', v)} />
+
+                  {/* Client filter */}
+                  <DropdownFilter label="Client" dropKey="client" search={clientSearch} setSearch={setClientSearch}
+                    options={dropdownOptions.client}
+                    openDropdown={openDropdown} onOpen={handleDropdownOpen}
+                    isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('client', v)} />
+
+                  {/* Component filter */}
+                  <DropdownFilter label="Component" dropKey="component" search={componentSearch} setSearch={setComponentSearch}
+                    options={dropdownOptions.component}
+                    openDropdown={openDropdown} onOpen={handleDropdownOpen}
+                    isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('components', v)} />
+
+                  <div className="h-6 w-px bg-gray-300" />
+
+                  {/* Quick filters live in the Additional Filters popover */}
+                  <AdditionalFilters state={quick} open={openDropdown === 'additional'}
+                    onToggleOpen={() => setOpenDropdown(openDropdown === 'additional' ? null : 'additional')}
+                    onClose={() => setOpenDropdown(null)} onToggle={toggleQuick} />
+
+                  {/* The right end of this line: Clear Filters (only when something is filtered) and the issue count */}
+                  <div className="ml-auto">{clearAndCount}</div>
+
+
+                </div>
+                </div>
               </div>
             </div>
-
-            {/* Row 3 (line 2) – the dropdown filters, Additional Filters last, then Clear Filters and the count at the right end */}
-            <div data-toolbar="line2" className="flex flex-wrap gap-1.5 items-center relative z-[47] min-w-0">
-              {/* Type filter */}
-              <DropdownFilter label="Type" dropKey="type" search={typeSearch} setSearch={setTypeSearch}
-                options={dropdownOptions.type}
-                openDropdown={openDropdown} onOpen={handleDropdownOpen}
-                isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('issueType', v)} />
-
-              {/* Status filter */}
-              <DropdownFilter label="Status" dropKey="status"
-                options={dropdownOptions.status}
-                openDropdown={openDropdown} onOpen={handleDropdownOpen}
-                isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('status', v)} />
-
-              {/* Assignee filter */}
-              <DropdownFilter label="Assignee" dropKey="assignee" search={assigneeSearch} setSearch={setAssigneeSearch}
-                options={dropdownOptions.assignee}
-                openDropdown={openDropdown} onOpen={handleDropdownOpen}
-                isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('assignee', v)} />
-
-              {/* Sprint filter */}
-              <DropdownFilter label="Sprint" dropKey="sprint" search={sprintSearch} setSearch={setSprintSearch}
-                options={dropdownOptions.sprint}
-                openDropdown={openDropdown} onOpen={handleDropdownOpen}
-                isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('sprint', v)} />
-
-              {/* Release filter */}
-              <DropdownFilter label="Release" dropKey="release" search={releaseSearch} setSearch={setReleaseSearch}
-                options={dropdownOptions.release}
-                openDropdown={openDropdown} onOpen={handleDropdownOpen}
-                isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('releaseDate', v)} />
-
-              {/* Client filter */}
-              <DropdownFilter label="Client" dropKey="client" search={clientSearch} setSearch={setClientSearch}
-                options={dropdownOptions.client}
-                openDropdown={openDropdown} onOpen={handleDropdownOpen}
-                isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('client', v)} />
-
-              {/* Component filter */}
-              <DropdownFilter label="Component" dropKey="component" search={componentSearch} setSearch={setComponentSearch}
-                options={dropdownOptions.component}
-                openDropdown={openDropdown} onOpen={handleDropdownOpen}
-                isSelected={isFilterSelected} onToggle={togglePendingFilter} countFn={v => countOcc('components', v)} />
-
-              <div className="h-6 w-px bg-gray-300" />
-
-              {/* Quick filters live in the Additional Filters popover */}
-              <AdditionalFilters state={quick} open={openDropdown === 'additional'}
-                onToggleOpen={() => setOpenDropdown(openDropdown === 'additional' ? null : 'additional')}
-                onClose={() => setOpenDropdown(null)} onToggle={toggleQuick} />
-
-              {/* The right end of this line: Clear Filters (only when something is filtered) and the issue count */}
-              <div className="ml-auto">{clearAndCount}</div>
-
-
-            </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="flex-1 overflow-auto">
+          )}
         {viewMode === 'list' ? (
           <ListView groupedIssues={groupedIssues} visibleColumns={visibleColumns}
             showGroupCounts={!!groupConfig.column && groupConfig.column !== 'status'}
@@ -597,12 +561,13 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
         ) : viewMode === 'board' ? (
           <DueDateBoard issues={sortedIssues} dateType={boardDateType} />
         ) : viewMode === 'timeline' ? (
-          <TimelineView issues={sortedIssues} sprintIssues={effectiveSprintIssues} />
+          <TimelineView issues={sortedIssues} sprintIssues={effectiveSprintIssues} groupBy={timelineGroup} />
         ) : (
           <RegionView issues={sortedIssues} regions={clientRegions} visibleColumns={visibleColumns}
             sortConfig={sortConfig} onSort={handleSort} onToggleFilterValue={toggleFilterValue}
             feTeamMembers={feTeamMembers} onToggleFETeam={toggleFETeamMember} />
         )}
+        </div>
       </div>
 
       {showRegionManager && (
@@ -612,54 +577,6 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
           onSave={saveClientRegion}
           onClose={() => setShowRegionManager(false)}
         />
-      )}
-    </div>
-  );
-};
-
-// ── Reusable dropdown filter ────────────────────────────────────────────────
-interface DropdownFilterProps {
-  label: string;
-  dropKey: string;
-  search?: string;
-  setSearch?: (v: string) => void;
-  options: string[];
-  openDropdown: string | null;
-  onOpen: (key: string) => void;
-  isSelected: (dropdown: string, value: string) => boolean;
-  onToggle: (dropdown: string, value: string) => void;
-  countFn: (value: string) => number;
-}
-
-const DropdownFilter: React.FC<DropdownFilterProps> = ({
-  label, dropKey, search, setSearch, options, openDropdown, onOpen, isSelected, onToggle, countFn,
-}) => {
-  const activeCount = options.filter(o => isSelected(dropKey, o)).length;
-  const filtered = options.filter(o => o.toLowerCase().includes((search ?? '').toLowerCase()))
-    .sort((a, b) => countFn(b) - countFn(a));
-
-  return (
-    <div className="relative z-40 filter-dropdown">
-      <button onClick={() => onOpen(dropKey)}
-        className={`${BTN} inline-flex items-center gap-1.5 text-left ${stateClass(activeCount > 0)}`}>
-        <FilterIcon />{label}{activeCount > 0 ? ` (${activeCount})` : '...'}
-      </button>
-      {openDropdown === dropKey && (
-        <div className="absolute z-50 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg p-2 min-w-[200px] max-h-[300px] overflow-y-auto">
-          {setSearch && (
-            <input type="text" placeholder="Search..." value={search ?? ''} onChange={e => setSearch(e.target.value)}
-              className="w-full px-2 py-1 mb-2 border border-gray-300 rounded text-sm" onClick={e => e.stopPropagation()} />
-          )}
-          {filtered.map(opt => (
-            <label key={opt} className="flex items-center justify-between gap-2 px-2 py-1 rounded cursor-pointer hover:bg-gray-100">
-              <div className="flex items-center gap-2">
-                <input type="checkbox" checked={isSelected(dropKey, opt)} onChange={() => onToggle(dropKey, opt)} className="w-4 h-4" />
-                <span className="text-sm">{opt}</span>
-              </div>
-              <span className="text-xs text-gray-500">({countFn(opt)})</span>
-            </label>
-          ))}
-        </div>
       )}
     </div>
   );
@@ -698,7 +615,7 @@ const JiraFilterDropdown: React.FC<JiraFilterDropdownProps> = ({
     <div className="relative z-50 jira-filter-dropdown w-full">
       <button onClick={() => setIsOpen(o => !o)}
         title={label}
-        className={`flex items-center gap-1 px-3 py-2 rounded-lg text-sm font-medium border whitespace-nowrap w-full ${
+        className={`flex items-center gap-1 px-3 py-1 rounded-lg text-sm font-medium border whitespace-nowrap w-full ${
           usingCustomQuery ? 'bg-indigo-100 text-indigo-800 border-indigo-300' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
         }`}>
         <span className="truncate">📅 Jira Filter: {label}</span>

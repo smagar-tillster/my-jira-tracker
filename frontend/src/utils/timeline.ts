@@ -48,6 +48,22 @@ export const groupByTenant = <T extends TimelineTicket & { key: string }>(ticket
   const at = (t: T, f: DateField) => dayOf(t[f]) ?? Number.MAX_SAFE_INTEGER;
   const byDates = (a: T, b: T) => DATE_ORDER.reduce((r, f) => r || at(a, f) - at(b, f), 0) || a.key.localeCompare(b.key);
   return [...groups.entries()]
-    .sort(([a, x], [b, y]) => Number(a === 'No Client') - Number(b === 'No Client') || y.length - x.length || a.localeCompare(b))
+    .sort(([a, x], [b, y]) => Number(a === 'No Client' || a === 'No Epic') - Number(b === 'No Client' || b === 'No Epic') || y.length - x.length || a.localeCompare(b))
     .map(([name, list]) => [name, [...list].sort(byDates)]);
 };
+
+const DATE_COLUMNS = ['dueDate', 'releaseDate', 'plannedUatDate'];
+/** The groups a ticket is in when the timeline is grouped by `column` (null: one group for all). A ticket with two clients is in both. */
+export const groupNames = (ticket: object, column: string | null): string[] => {
+  if (!column) return ['All tickets'];
+  const value = (ticket as Record<string, unknown>)[column];
+  if (DATE_COLUMNS.includes(column)) {
+    const day = dayOf(value as string);
+    return [day === null ? 'No date' : new Date(day * 86400000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })];
+  }
+  const names = (Array.isArray(value) ? value : column === 'client' ? String(value ?? '').split(',') : [value]).map((v) => String(v ?? '').trim()).filter(Boolean);
+  return names.length ? [...new Set(names)] : [column === 'client' ? 'No Client' : 'Unset'];
+};
+/** Date groups read in date order, "No date" last. */
+export const byDateName = <T>(groups: [string, T[]][]): [string, T[]][] => [...groups].sort(([a], [b]) => (Date.parse(a) || Infinity) - (Date.parse(b) || Infinity) || 0);
+export const isDateColumn = (column: string | null): boolean => !!column && DATE_COLUMNS.includes(column);

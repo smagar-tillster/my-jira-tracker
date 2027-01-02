@@ -1,13 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  quickApi, jiraApi, jiraIcon, QuickReport, QuickStatus, QuickTicket, QuickNewTicket, QuickGroup, QuickTeamWork, QuickTeamMember,
+  quickApi, jiraApi, jiraIcon, QuickReport, QuickStatus, QuickTicket, QuickNewTicket, QuickTeamWork, QuickTeamMember,
 } from '../services/api';
-import { BUCKET_PILL } from '../utils/statusBuckets';
-import { parseLocalDate } from '../utils/dateUtils';
-import { ListControls } from './delivery/shared';
+import { BUCKET_PILL, shortStatus } from '../utils/statusBuckets';
+import { BTN, stateClass } from '../utils/taskFilters';
+import GroupByMenu from './tasks/GroupByMenu';
+import SearchInput from './tasks/SearchInput';
+import { useOpenDropdown } from './tasks/useOpenDropdown';
 import StartWorkButton from './StartWorkButton';
 import { filterRows } from './delivery/search';
-import TenantGroupList from './delivery/TenantGroupList';
+import PayAttention, { defaultTypesIn } from './quick/PayAttention';
+import { attentionRows, filterRows as filterAttention } from '../utils/payAttention';
+import { mergeIssueSources } from '../services/dataProcessor';
+import { todayDay } from '../utils/timeline';
+import { JiraIssue } from '../types';
 import { GroupOrder, cleanTenants, groupByTenant } from './delivery/tenantGrouping';
 
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -26,16 +32,12 @@ const shortTime = (iso: string) => {
   return d.toDateString() === new Date().toDateString() ? timeOf(iso) : `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${timeOf(iso)}`;
 };
 const hour = (h: number) => `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? 'am' : 'pm'}`;
-const shortDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 const TicketLink = ({ t }: { t: Pick<QuickTicket, 'key' | 'url'> }) => (
-  <a href={t.url} target="_blank" rel="noopener noreferrer" title={`Open ${t.key} in Jira`} className="font-semibold text-blue-700 hover:underline whitespace-nowrap">{t.key}</a>
+  <a href={t.url} target="_blank" rel="noopener noreferrer" title={`Open ${t.key} in Jira`} className="text-[14px] font-medium text-blue-600 hover:text-blue-800 hover:underline whitespace-nowrap">{t.key}</a>
 );
 const StatusPill = ({ t }: { t: Pick<QuickTicket, 'status' | 'bucket'> }) => (
-  <span className={`px-2 py-0.5 rounded text-xs whitespace-nowrap ${BUCKET_PILL[t.bucket]}`}>{t.status}</span>
-);
-const Pills = ({ items }: { items: string[] }) => (
-  <>{items.map(c => <span key={c} className="px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 ring-1 ring-gray-200">{c}</span>)}</>
+  <span className={`px-2 py-0.5 rounded-full text-[13px] leading-5 font-medium whitespace-nowrap ${BUCKET_PILL[t.bucket]}`}>{shortStatus(t.status)}</span>
 );
 
 /** The ticket type as Jira draws it: Jira's own icon, with the type's name as the tooltip. No icon, or one that does not load, gives a plain letter tile. */
@@ -48,16 +50,6 @@ const TypeIcon = ({ type, icon }: { type: string; icon?: string | null }) => {
         : <span aria-label={type} className="inline-flex w-4 h-4 items-center justify-center rounded bg-gray-200 text-[10px] font-semibold text-gray-600">{String(type || '?').charAt(0).toUpperCase()}</span>}
     </span>
   );
-};
-
-/** The earlier of the due and release dates, labeled, red when before today. */
-const DateChip = ({ t }: { t: QuickTicket }) => {
-  const due = parseLocalDate(t.dueDate); const rel = parseLocalDate(t.releaseDate);
-  const pick = due && rel ? (due <= rel ? { d: due, l: 'Due' } : { d: rel, l: 'Release' }) : due ? { d: due, l: 'Due' } : rel ? { d: rel, l: 'Release' } : null;
-  if (!pick) return null;
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const late = pick.d < today && t.bucket !== 'done';
-  return <span className={`px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap ${late ? 'bg-red-100 text-red-800 ring-1 ring-red-300' : 'bg-gray-100 text-gray-700'}`}>{pick.l} {shortDate(pick.d)}</span>;
 };
 
 const Empty = ({ children }: { children: React.ReactNode }) => <div className="p-8 text-center text-sm text-gray-400">{children}</div>;
@@ -73,16 +65,17 @@ const CountPill = ({ n, label }: { n: number; label: string }) => (
   <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 ring-1 ring-gray-200 whitespace-nowrap">{n} {label}{n === 1 ? '' : 's'}</span>
 );
 
-function QuickList<T>({ items, unit, groups, summary, alert, textOf, placeholder, extra, belowControls, before, table, empty }: {
+function QuickList<T>({ items, unit, groups, summary, textOf, placeholder, extra, table, empty }: {
   items: T[]; unit: string; groups: GroupSpec<T>[];
-  summary: (items: T[], group: string) => React.ReactNode; alert?: (items: T[], group: string) => boolean;
-  textOf: (item: T) => string; placeholder: string; extra?: React.ReactNode; belowControls?: React.ReactNode; before?: (group: string, items: T[]) => React.ReactNode;
-  table: (items: T[]) => React.ReactNode; empty: string;
+  summary: (items: T[], group: string) => React.ReactNode;
+  textOf: (item: T) => string; placeholder: string; extra?: React.ReactNode; empty: string;
+  /** One table for the whole list, so there is one header: `rows` draws it, with a line above each group. */
+  table: (sections: { name: string; rows: T[]; head: React.ReactNode }[]) => React.ReactNode;
 }) {
+  const menu = useOpenDropdown();
   const [groupBy, setGroupBy] = useState(groups[0].id);
   const [query, setQuery] = useState('');
-  const [cmd, setCmd] = useState({ open: false, n: 0 });
-  const [allOpen, setAllOpen] = useState(false);
+  const [closed, setClosed] = useState<Set<string>>(new Set());
   const spec = groups.find(g => g.id === groupBy) || groups[0];
   const shown = useMemo(() => filterRows(items, query, textOf), [items, query, textOf]);
   const tenantsOf = spec.tenantsOf;
@@ -102,37 +95,46 @@ function QuickList<T>({ items, unit, groups, summary, alert, textOf, placeholder
       || b.items.length - a.items.length || a.tenant.localeCompare(b.tenant, 'en', { sensitivity: 'base' });
   }, [names, spec.order]);
   const groupCount = tenantsOf ? new Set(shown.flatMap(i => cleanTenants(tenantsOf(i), spec.fallback))).size : 0;
+  const groupList = tenantsOf ? groupByTenant(shown, tenantsOf, heldOrder, spec.fallback).groups : [];
+  const allClosed = groupList.length > 0 && groupList.every(g => closed.has(g.tenant));
+  const toggle = (name: string) => setClosed(p => { const x = new Set(p); if (x.has(name)) x.delete(name); else x.add(name); return x; });
+  const sections = !tenantsOf ? [{ name: '', rows: shown, head: null as React.ReactNode }] : groupList.map(g => {
+    const open = !!query.trim() || !closed.has(g.tenant);   // a search opens every group
+    return {
+      name: g.tenant, rows: open ? g.items : [],
+      head: (
+        <button onClick={() => toggle(g.tenant)} aria-expanded={open} className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-gray-100">
+          <span className={`text-gray-400 transition-transform ${open ? 'rotate-90' : ''}`}>▸</span>
+          <span className="font-semibold text-gray-900">{g.tenant}</span>
+          <span className="text-xs text-gray-500">{summary(g.items, g.tenant)}</span>
+        </button>
+      ),
+    };
+  });
   return (
     <>
-      <ListControls groups={groups.map(g => ({ id: g.id, label: g.label, hint: g.hint }))} groupBy={spec.id} onGroupBy={setGroupBy} query={query} onQuery={setQuery}
-        shown={shown.length} total={items.length} unit={unit} allOpen={allOpen} onToggleAll={tenantsOf ? () => setCmd(c => ({ open: !allOpen, n: c.n + 1 })) : undefined} placeholder={placeholder}
-        extra={<>{extra}<CountPill n={shown.length} label={unit} />{tenantsOf && <CountPill n={groupCount} label={spec.label.toLowerCase()} />}</>} />
-      {belowControls}
-      {items.length === 0 ? <Empty>{empty}</Empty> : shown.length === 0 ? <Empty>Nothing matches &ldquo;{query.trim()}&rdquo;.</Empty> : !tenantsOf ? (
-        <div className="rounded-lg border border-gray-200 bg-white overflow-clip">{table(shown)}</div>
-      ) : (
-        <TenantGroupList command={cmd} onAllOpenChange={setAllOpen} items={shown} tenantsOf={tenantsOf} unit={unit} summary={summary} alert={alert} hideIntro
-          groupLabel={spec.label.toLowerCase()} fallback={spec.fallback} order={heldOrder} orderLabel="most first" expandAll={!!query.trim()}>
-          {(rows, group) => <>{before?.(group, rows)}{table(rows)}</>}
-        </TenantGroupList>
+      <div className="mb-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="w-72"><SearchInput value={query} onChange={setQuery} placeholder={placeholder} /></div>
+          <GroupByMenu columns={groups.filter(g => g.id !== 'none').map(g => ({ key: g.id, label: g.label }))} value={spec.id === 'none' ? null : spec.id}
+            open={menu.open === 'groupby'} onToggle={() => menu.toggle('groupby')} onChoose={id => { setGroupBy(id ?? 'none'); setClosed(new Set()); menu.close(); }} />
+          {tenantsOf && <button onClick={() => setClosed(allClosed ? new Set() : new Set(groupList.map(g => g.tenant)))} className={`${BTN} ${stateClass(false)}`}>{allClosed ? '▼ Expand all' : '▲ Collapse all'}</button>}
+          {extra}
+          <CountPill n={shown.length} label={unit} />{tenantsOf && <CountPill n={groupCount} label={spec.label.toLowerCase()} />}
+          {query.trim() && <span className="text-sm text-gray-500">{shown.length} of {items.length} {unit}{items.length === 1 ? '' : 's'} match</span>}
+        </div>
+      </div>
+      {items.length === 0 ? <Empty>{empty}</Empty> : shown.length === 0 ? <Empty>Nothing matches &ldquo;{query.trim()}&rdquo;.</Empty> : (
+        <div className="rounded-xl ring-1 ring-gray-200 bg-white overflow-clip">{table(sections)}</div>
       )}
     </>
   );
 }
 
 const TABLE = 'w-full table-fixed text-[14px] leading-[22px] [overflow-wrap:anywhere]';
-const THEAD = 'bg-gray-50 text-left text-[13px] font-semibold text-gray-600 border-b border-gray-200';
-const TH = 'px-2 py-[7px]';
-const TD = 'px-2 py-2 align-top';
+const THEAD = 'text-left text-[14.4px] font-semibold text-white';   // the Tasks list's header
+const TH = 'sticky -top-4 z-20 bg-gray-800 px-2 py-[7px] border-r border-gray-700 last:border-r-0';
 const ROW = 'border-t border-gray-100 hover:bg-gray-50';
-
-/** The ticket cell: the type icon, the key as a link and the summary, with the given tags underneath. */
-const TicketCell = ({ t, tags }: { t: QuickTicket; tags?: React.ReactNode }) => (
-  <div className="min-w-0">
-    <div className="text-gray-800"><TypeIcon type={t.type} icon={t.typeIcon} /> <TicketLink t={t} /> {t.summary}</div>
-    {tags && <div className="mt-1.5 flex flex-wrap items-center gap-1.5">{tags}</div>}
-  </div>
-);
 
 // ---------------------------------------------------------------- 1. new tickets
 const newTextOf = (t: QuickNewTicket) => [t.key, t.summary, t.assignee, t.status, ...t.clients].join(' ');
@@ -148,7 +150,7 @@ export type QuickFlags = Record<QuickFlag, Record<string, boolean>>;
 /** The same two marks as the Tasks list: ⭐ Imp and ☀️ My Day (the follow-up list). Marking here shows there, and the other way round. */
 const FlagButtons = ({ k, flags, onFlag }: { k: string; flags: QuickFlags; onFlag: (flag: QuickFlag, key: string) => void }) => {
   const imp = !!flags.important[k]; const day = !!flags.myDay[k];
-  const cls = (on: boolean) => `w-6 text-center text-[16px] leading-none cursor-pointer hover:scale-110 transition-all ${on ? 'opacity-100 grayscale-0' : 'opacity-30 grayscale hover:opacity-60'}`;
+  const cls = (on: boolean) => `w-6 text-center text-[15.1px] leading-none cursor-pointer hover:scale-110 transition-all ${on ? 'opacity-100 grayscale-0' : 'opacity-30 grayscale hover:opacity-60'}`;
   return (
     <div className="flex gap-2 items-center">
       <button onClick={() => onFlag('important', k)} className={cls(imp)} title={imp ? 'Remove Imp' : 'Mark Imp'} aria-pressed={imp}>⭐</button>
@@ -157,53 +159,93 @@ const FlagButtons = ({ k, flags, onFlag }: { k: string; flags: QuickFlags; onFla
   );
 };
 
-/** Two lines: the key with its tags, then the summary on one line (the full text is the tooltip). */
-const CompactTicketCell = ({ t, tags }: { t: QuickTicket; tags?: React.ReactNode }) => (
-  <div className="min-w-0">
-    <div className="flex items-center gap-1.5 flex-wrap"><TypeIcon type={t.type} icon={t.typeIcon} /><TicketLink t={t} />{tags}</div>
-    <div className="text-gray-800 truncate" title={t.summary}>{t.summary}</div>
-  </div>
+/** One line: the type icon, the key and the whole summary, which scrolls sideways. Start work floats over the right end while the row is hovered, as on the Tasks list. */
+const TicketLine = ({ t, onScroll }: { t: QuickTicket; onScroll: (e: React.UIEvent<HTMLDivElement>) => void }) => (
+  <>
+    <div data-ticket-cell onScroll={onScroll} className="overflow-x-auto overscroll-x-contain [scrollbar-width:none] px-2 py-1">
+      <div className="flex w-max items-center gap-1.5 whitespace-nowrap [overflow-wrap:normal]" style={{ minWidth: 'var(--ticket-w)' }}>
+        <TypeIcon type={t.type} icon={t.typeIcon} /><TicketLink t={t} />
+        <span className="text-gray-700">{t.summary}</span>
+      </div>
+    </div>
+    <div className="absolute right-2 top-1/2 -translate-y-1/2 z-10 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+      <StartWorkButton ticketKey={t.key} floating />
+    </div>
+  </>
 );
+
+/** Keeps every ticket cell under `root` at the same sideways position, like a single scrolling column. */
+const useTicketColumnScroll = () => {
+  const root = useRef<HTMLDivElement>(null);
+  const x = useRef(0);
+  const cells = () => Array.from(root.current?.querySelectorAll<HTMLElement>('[data-ticket-cell]') ?? []);
+  const follow = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const next = e.currentTarget.scrollLeft;
+    if (next === x.current) return;
+    x.current = next;
+    for (const c of cells()) if (c !== e.currentTarget) c.scrollLeft = next;
+  }, []);
+  useEffect(() => {
+    // every cell is made as wide as the longest line, so all of them can go as far as that one
+    const fit = () => {
+      root.current?.style.setProperty('--ticket-w', '0px');
+      const widest = Math.max(0, ...cells().map((c) => (c.firstElementChild as HTMLElement).offsetWidth));
+      root.current?.style.setProperty('--ticket-w', `${widest}px`);
+      for (const c of cells()) c.scrollLeft = x.current;   // a group just opened starts where the others are
+    };
+    fit();
+    const seen = new MutationObserver(fit);   // rows come and go with search, grouping and Show read
+    if (root.current) seen.observe(root.current, { childList: true, subtree: true });
+    return () => seen.disconnect();
+  }, []);
+  return { root, follow };
+};
 
 const NewTickets = ({ all, showRead, onToggleRead, onRead, flags, onFlag }: {
   all: QuickNewTicket[]; showRead: boolean; onToggleRead: () => void; onRead: (key: string, read: boolean) => void; flags: QuickFlags; onFlag: (flag: QuickFlag, key: string) => void;
 }) => {
+  const { root, follow } = useTicketColumnScroll();
   const readCount = all.filter(t => t.read).length;
   const items = showRead ? all : all.filter(t => !t.read);
   return (
-    <QuickList items={items} unit="ticket" groups={NEW_GROUPS} textOf={newTextOf} placeholder="Search key, summary, assignee or client…"
+    <div ref={root}>
+    <QuickList items={items} unit="ticket" groups={NEW_GROUPS} textOf={newTextOf} placeholder="Search tickets..."
       empty={'Nothing new since you last read. New tickets added to the sprint show up here.'}
       extra={<>
-        {readCount > 0 && <button onClick={onToggleRead} className="px-3 py-1 rounded-lg text-sm font-medium bg-white ring-1 ring-gray-300 text-gray-700 hover:bg-gray-100 whitespace-nowrap">{showRead ? 'Hide' : 'Show'} read ({readCount})</button>}
+        {readCount > 0 && <button onClick={onToggleRead} className={`${BTN} ${stateClass(showRead)}`}>{showRead ? 'Hide' : 'Show'} read ({readCount})</button>}
       </>}
       summary={(rows) => { const unread = rows.filter(t => !t.read).length; const fe = rows.filter(t => t.fe).length; return `${rows.length} ticket${rows.length === 1 ? '' : 's'} · ${unread} unread${fe ? ` · ${fe} FE` : ''}`; }}
-      table={(rows) => (
+      table={(sections) => (
         <table className={TABLE}>
           <thead className={THEAD}><tr>
-            <th className={`${TH} w-[64px]`}>Read</th><th className={`${TH} w-[84px]`}>Mark</th><th className={TH}>Ticket</th><th className={`${TH} w-[150px]`}>Status</th>
-            <th className={`${TH} w-[160px]`}>Assignee</th><th className={`${TH} w-[130px]`}>Added</th><th className={`${TH} w-[150px]`}>Work</th>
+            <th className={`${TH} w-[64px]`}>Mark</th><th className={TH}>Ticket</th><th className={`${TH} w-[118px]`}>Client</th>
+            <th className={`${TH} w-[134px]`}>Status</th><th className={`${TH} w-[116px]`}>Assignee</th><th className={`${TH} w-[68px]`}>Added</th>
           </tr></thead>
-          <tbody>
-            {rows.map(t => (
-              <tr key={t.key} className={`${ROW} ${t.read ? 'opacity-60' : ''}`}>
-                <td className={TD}>
+          {sections.map(g => (
+            <tbody key={g.name}>
+              {g.head && <tr className="border-t border-gray-200 bg-gray-50"><td colSpan={6} className="p-0">{g.head}</td></tr>}
+              {g.rows.map(t => (
+              <tr key={t.key} className={`group ${ROW} ${t.read ? 'opacity-60' : ''}`}>
+                <td className="px-2 py-1"><FlagButtons k={t.key} flags={flags} onFlag={onFlag} /></td>
+                <td className="relative p-0 border-r border-indigo-200"><TicketLine t={t} onScroll={follow} /></td>
+                <td className="px-2 py-1 truncate text-gray-700" title={t.clients.join(', ')}>{t.clients.join(', ') || '—'}{t.fe && <span className="ml-1 px-1.5 rounded-full text-[10.8px] font-medium bg-purple-100 text-purple-800">FE</span>}</td>
+                <td className="relative px-2 py-1 truncate" title={t.status}>
+                  <StatusPill t={t} />
                   <button onClick={() => onRead(t.key, !t.read)} aria-pressed={t.read}
                     title={t.read ? 'Read. Click to mark unread' : 'Mark as read: it is skipped from the next run on'}
-                    className={`w-8 h-8 rounded-full ring-1 flex items-center justify-center text-sm ${t.read ? 'bg-green-100 ring-green-300 text-green-700' : 'bg-white ring-gray-300 text-gray-500 hover:bg-blue-50 hover:text-blue-700'}`}>
+                    className={`absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full ring-1 flex items-center justify-center text-xs shadow transition-opacity ${t.read ? 'bg-green-100 ring-green-300 text-green-700' : 'bg-white ring-gray-300 text-gray-500 hover:bg-blue-50 hover:text-blue-700 opacity-0 group-hover:opacity-100 focus:opacity-100'}`}>
                     {t.read ? '✓' : '👁'}
                   </button>
                 </td>
-                <td className={`${TD} pt-[11px]`}><FlagButtons k={t.key} flags={flags} onFlag={onFlag} /></td>
-                <td className={`${TD} max-w-0`}><CompactTicketCell t={t} tags={<><Pills items={t.clients} />{t.fe && <span className="px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800">FE</span>}</>} /></td>
-                <td className={TD}><StatusPill t={t} /></td>
-                <td className={`${TD} text-gray-700`}>{t.assignee || <span className="text-gray-400">Unassigned</span>}</td>
-                <td className={`${TD} text-xs text-gray-500`}>{dayTime(t.firstSeenAt)}</td>
-                <td className={TD}><StartWorkButton ticketKey={t.key} /></td>
+                <td className="px-2 py-1 truncate text-gray-700" title={t.assignee}>{t.assignee || <span className="text-gray-400">Unassigned</span>}</td>
+                <td className="px-2 py-1 truncate text-gray-700" title={dayTime(t.firstSeenAt)}>{new Date(t.firstSeenAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</td>
               </tr>
-            ))}
-          </tbody>
+              ))}
+            </tbody>
+          ))}
         </table>
       )} />
+    </div>
   );
 };
 
@@ -304,54 +346,6 @@ const TeamModal = ({ onClose }: { onClose: () => void }) => {
   );
 };
 
-// ---------------------------------------------------------------- 2. my tickets
-type MineRow = QuickGroup['tickets'][number] & { groupTitle: string };
-const PRIORITY_LABEL: Record<QuickGroup['priority'], string> = { high: 'High', medium: 'Medium', low: 'Low' };
-const PRIORITY_CHIP: Record<QuickGroup['priority'], string> = { high: 'bg-red-100 text-red-800', medium: 'bg-amber-100 text-amber-800', low: 'bg-gray-100 text-gray-700' };
-const mineTextOf = (t: MineRow) => [t.key, t.summary, t.status, t.groupTitle, ...t.clients].join(' ');
-
-const MyTickets = ({ mine, source }: { mine: QuickGroup[]; source: 'ai' | 'rules' }) => {
-  const rows = useMemo<MineRow[]>(() => mine.flatMap(g => g.tickets.map(t => ({ ...t, groupTitle: g.title }))), [mine]);
-  const byTitle = useMemo(() => new Map(mine.map((g, i) => [g.title, { g, i }])), [mine]);
-  const groups = useMemo<GroupSpec<MineRow>[]>(() => [{
-    id: 'meaning', label: source === 'ai' ? 'Meaning' : 'Client and date', hint: source === 'ai' ? 'Grouped by meaning (AI-assisted); priority is never lower than the dates say' : 'Grouped by client and date',
-    tenantsOf: t => [t.groupTitle], order: (a, b) => (byTitle.get(a.tenant)?.i ?? 0) - (byTitle.get(b.tenant)?.i ?? 0),
-  }], [byTitle, source]);
-  return (
-    <QuickList items={rows} unit="ticket" groups={groups} textOf={mineTextOf} placeholder="Search key, summary, client or group…" empty="Nothing open on your list."
-      alert={(_, title) => byTitle.get(title)?.g.priority === 'high'}
-      summary={(items, title) => { const g = byTitle.get(title)?.g; return `${g ? `${PRIORITY_LABEL[g.priority]} priority · ` : ''}${items.length} ticket${items.length === 1 ? '' : 's'}`; }}
-      before={(title) => {
-        const g = byTitle.get(title)?.g;
-        if (!g || (!g.why && !g.action)) return null;
-        return (
-          <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 text-sm">
-            <span className={`mr-2 px-2 py-0.5 rounded-full text-xs font-medium ${PRIORITY_CHIP[g.priority]}`}>{PRIORITY_LABEL[g.priority]}</span>
-            {g.why && <span className="text-gray-600">{g.why}</span>}
-            {g.action && <p className="mt-1 text-gray-900"><span className="font-semibold">Next:</span> {g.action}</p>}
-          </div>
-        );
-      }}
-      table={(items) => (
-        <table className={TABLE}>
-          <thead className={THEAD}><tr>
-            <th className={`${TH} w-[46%]`}>Ticket</th><th className={`${TH} w-[160px]`}>Status</th><th className={TH}>Client</th><th className={`${TH} w-[160px]`}>Date</th>
-          </tr></thead>
-          <tbody>
-            {items.map(t => (
-              <tr key={t.key} className={ROW}>
-                <td className={TD}><TicketCell t={t} /></td>
-                <td className={TD}><StatusPill t={t} /></td>
-                <td className={TD}><div className="flex flex-wrap gap-1.5"><Pills items={t.clients} /></div></td>
-                <td className={TD}><DateChip t={t} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )} />
-  );
-};
-
 // ---------------------------------------------------------------- the page
 /** Notes about a failed model call (sign-in expired, no size or grouping written) say nothing the person can act on here, so they are not shown. */
 const isUsefulNote = (n: string) => !/Failed to authenticate|OAuth|model could not be used|could not be written/i.test(n);
@@ -361,42 +355,43 @@ const tidyNote = (n: string) => {
   return m ? `${m[1]} FE team member${m[1] === '1' ? '' : 's'} with no sprint ticket (not offered work): ${m[2]}` : n;
 };
 
-export type QuickTab = 'new' | 'mine';
+export type QuickTab = 'new' | 'attention';
 
 export interface QuickViewProps {
   report: QuickReport | null; status: QuickStatus | null; error: string | null; loading: boolean;
   tab: QuickTab; onTab: (t: QuickTab) => void;
   showRead: boolean; showTeam: boolean;
   flags: QuickFlags; onFlag: (flag: QuickFlag, key: string) => void;
+  issues: JiraIssue[]; issuesLoading: boolean;
   onToggleRead: () => void; onToggleTeam: () => void; onRun: () => void; onSetRead: (key: string, read: boolean) => void;
 }
 
 /** What the page looks like for a given report and state. No data loading here, so it can be rendered on its own. */
-export const QuickAnalysisView: React.FC<QuickViewProps> = ({ report, status, error, loading, tab, onTab, showRead, showTeam, flags, onFlag, onToggleRead, onToggleTeam, onRun, onSetRead }) => {
+export const QuickAnalysisView: React.FC<QuickViewProps> = ({ report, status, error, loading, tab, onTab, showRead, showTeam, flags, onFlag, issues, issuesLoading, onToggleRead, onToggleTeam, onRun, onSetRead }) => {
   const sched = status?.schedule;
   const unread = report?.newTickets.filter(t => !t.read) ?? [];
   const read = report?.newTickets.filter(t => t.read) ?? [];
   const notes = (report?.notes ?? []).filter(isUsefulNote).map(tidyNote);
   const tabs: { id: QuickTab; label: string; count?: number }[] = [
     { id: 'new', label: '🆕 New Tickets', count: report ? unread.length : undefined },
-    { id: 'mine', label: '🎯 My tickets', count: report?.counts.myOpen },
+    { id: 'attention', label: '🎯 Pay Attention', count: issues.length ? filterAttention(attentionRows(issues, todayDay()), defaultTypesIn(issues), []).length : undefined },
   ];
 
   return (
     <div className="h-full flex flex-col bg-gray-50 overflow-hidden">
-      <div className="bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-2">
+      <div className="bg-white border-b border-gray-200 px-4 py-1.5 flex items-center gap-2">
         {tabs.map(t => (
           <button key={t.id} onClick={() => onTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
-            className={`inline-flex items-center gap-2 whitespace-nowrap shrink-0 px-4 py-1.5 text-sm font-medium rounded-full border transition-colors ${tab === t.id ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-100 hover:border-gray-400'}`}>
+            className={`inline-flex items-center gap-2 whitespace-nowrap shrink-0 px-3 py-0.5 text-[13px] font-medium rounded-full border transition-colors ${tab === t.id ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-100 hover:border-gray-400'}`}>
             {t.label}{t.count !== undefined && <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${tab === t.id ? 'bg-white/25 text-white' : 'bg-gray-200 text-gray-700'}`}>{t.count}</span>}
           </button>
         ))}
-        <div className="ml-auto flex flex-col items-end gap-0.5 whitespace-nowrap">
+        <div className="ml-auto flex flex-row-reverse items-center gap-3 whitespace-nowrap">
           <div className="flex items-center gap-2">
             <button onClick={onToggleTeam} title="Who has which aligned tickets, most aligned first"
-              className="px-3 py-1.5 rounded-lg text-sm font-medium bg-white ring-1 ring-gray-300 text-gray-700 hover:bg-gray-100">👥 FE team</button>
+              className="px-2.5 py-0.5 rounded-lg text-[13px] font-medium bg-white ring-1 ring-gray-300 text-gray-700 hover:bg-gray-100">👥 FE team</button>
             <button onClick={onRun} disabled={!!status?.running}
-              className="px-3 py-1.5 rounded-lg text-sm font-medium bg-blue-500 text-white hover:bg-blue-600 disabled:opacity-60 disabled:cursor-not-allowed">
+              className="px-2.5 py-0.5 rounded-lg text-[13px] font-medium bg-blue-500 text-white hover:bg-blue-600 disabled:opacity-60 disabled:cursor-not-allowed">
               {status?.running ? '⏳ Running…' : '🔄 Run now'}
             </button>
           </div>
@@ -418,15 +413,15 @@ export const QuickAnalysisView: React.FC<QuickViewProps> = ({ report, status, er
       )}
 
       <div className="flex-1 overflow-auto p-4">
-        {loading && !report && <p className="text-sm text-gray-500">Loading…</p>}
-        {!loading && !report && !error && (
+        {tab === 'new' && loading && !report && <p className="text-sm text-gray-500">Loading…</p>}
+        {tab === 'new' && !loading && !report && !error && (
           <div className="bg-white rounded-lg border border-gray-200 p-8 text-center text-gray-500">
             <div className="text-3xl mb-2">🔍</div>
             No report yet. It builds by itself during working hours, or press <b>Run now</b> to build the first one.
           </div>
         )}
         {report && tab === 'new' && <NewTickets all={[...unread, ...read]} showRead={showRead} onToggleRead={onToggleRead} onRead={onSetRead} flags={flags} onFlag={onFlag} />}
-        {report && tab === 'mine' && <MyTickets mine={report.myTickets.groups} source={report.myTickets.source} />}
+        {tab === 'attention' && <PayAttention issues={issues} loading={issuesLoading} markOf={k => (flags.important[k] ? 2 : 0) + (flags.myDay[k] ? 1 : 0)} flagButtons={k => <FlagButtons k={k} flags={flags} onFlag={onFlag} />} />}
       </div>
       {showTeam && <TeamModal onClose={onToggleTeam} />}
     </div>
@@ -434,7 +429,8 @@ export const QuickAnalysisView: React.FC<QuickViewProps> = ({ report, status, er
 };
 
 /** Quick Analysis: loads the report, follows a run in progress, and handles Run now and the read marks. */
-const QuickAnalysis: React.FC<{ active?: boolean }> = ({ active = true }) => {
+const QuickAnalysis: React.FC<{ active?: boolean; sprintIssues: JiraIssue[]; myIssues: JiraIssue[]; issuesLoading: boolean }> = ({ active = true, sprintIssues, myIssues, issuesLoading }) => {
+  const issues = useMemo(() => mergeIssueSources(sprintIssues, myIssues), [sprintIssues, myIssues]);
   const [report, setReport] = useState<QuickReport | null>(null);
   const [status, setStatus] = useState<QuickStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -509,7 +505,7 @@ const QuickAnalysis: React.FC<{ active?: boolean }> = ({ active = true }) => {
   };
 
   return (
-    <QuickAnalysisView report={report} status={status} error={error} loading={loading} tab={tab} onTab={setTab} showRead={showRead} showTeam={showTeam} flags={flags} onFlag={toggleFlag}
+    <QuickAnalysisView report={report} status={status} error={error} loading={loading} tab={tab} onTab={setTab} showRead={showRead} showTeam={showTeam} flags={flags} onFlag={toggleFlag} issues={issues} issuesLoading={issuesLoading}
       onToggleRead={() => setShowRead(s => !s)} onToggleTeam={() => setShowTeam(s => !s)} onRun={runNow} onSetRead={setRead} />
   );
 };

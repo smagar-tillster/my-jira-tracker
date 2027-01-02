@@ -55,10 +55,9 @@ export const sortIssues = (
     const aValue = a[sortConfig.column!];
     const bValue = b[sortConfig.column!];
 
-    // Handle null/undefined values
-    if (aValue == null && bValue == null) return 0;
-    if (aValue == null) return sortConfig.direction === 'asc' ? 1 : -1;
-    if (bValue == null) return sortConfig.direction === 'asc' ? -1 : 1;
+    // A ticket with nothing in the column (the release date says 'NA') goes last, whichever way the column is sorted
+    const blank = (v: unknown) => v == null || v === '' || v === 'NA';
+    if (blank(aValue) || blank(bValue)) return Number(blank(aValue)) - Number(blank(bValue));
 
     // Compare values
     let comparison = 0;
