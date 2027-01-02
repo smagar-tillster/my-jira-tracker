@@ -4,6 +4,10 @@ export interface JiraIssue {
   summary: string;
   status: string;
   statusCategory: string;
+  /** Worked out in the browser from the due date: the Health column's sort order. */
+  health?: number;
+  /** Worked out in the browser from the parent, for Group By. */
+  epic?: string;
   assignee: string;
   assigneeAvatar: string | null;
   priority: string;

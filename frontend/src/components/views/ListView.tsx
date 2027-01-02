@@ -4,6 +4,8 @@ import { JiraIssue, Column, SortConfig } from '../../types';
 import { jiraApi } from '../../services/api';
 import { parseLocalDate } from '../../utils/dateUtils';
 import { bucketOf, countBuckets, BUCKET_PILL, BUCKET_HINT } from '../../utils/statusBuckets';
+import { HealthLevel, healthOf } from '../../utils/health';
+import { todayDay } from '../../utils/timeline';
 
 interface ListViewProps {
   groupedIssues: Map<string, JiraIssue[]>;
@@ -23,6 +25,12 @@ interface ListViewProps {
   // Where the group lines stick, in px from the top of the scroll area: just under the header by default, lower when something else sticks above them.
   groupStickyTop?: number;
 }
+
+const HEALTH_PILL: Record<HealthLevel, string> = {
+  off: 'bg-red-100 text-red-800', risk: 'bg-orange-100 text-orange-800', ok: 'text-gray-600', none: 'text-gray-400',
+};
+
+const KEY_TINT: Record<HealthLevel, string> = { off: 'bg-red-100', risk: 'bg-orange-100', ok: '', none: '' };
 
 // Summary can shrink to this share of its width on a narrow screen; the other columns keep their width and the table scrolls sideways.
 const SUMMARY_MIN_RATIO = 0.82;
@@ -79,25 +87,12 @@ const ListView: React.FC<ListViewProps> = ({
     new Set(defaultExpandFirst ? [...groupedIssues.keys()].slice(0, 1) : [])
   );
 
-  // Pre-compute background color for ALL visible issues in one pass.
-  // parseLocalDate is called once per issue instead of once per row per render.
+  // The Issue Key cell takes the Health color, so the two always agree. Worked out once for all visible issues
   const rowBgColors = useMemo(() => {
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate() + 1);
-    const threeDays = new Date(today); threeDays.setDate(today.getDate() + 3);
+    const today = todayDay();
     const map = new Map<string, string>();
     for (const issues of groupedIssues.values()) {
-      for (const issue of issues) {
-        if (bucketOf(issue) === 'done') {
-          map.set(issue.key, '');
-          continue;
-        }
-        const due = parseLocalDate(issue.dueDate);
-        const rel = issue.releaseDate !== 'NA' ? parseLocalDate(issue.releaseDate) : null;
-        if ((due && due <= tomorrow) || (rel && rel <= tomorrow)) { map.set(issue.key, 'bg-red-100'); continue; }
-        if ((due && due <= threeDays) || (rel && rel <= threeDays)) { map.set(issue.key, 'bg-orange-100'); continue; }
-        map.set(issue.key, '');
-      }
+      for (const issue of issues) map.set(issue.key, KEY_TINT[healthOf(issue, bucketOf(issue), today).level]);
     }
     return map;
   }, [groupedIssues]);
@@ -118,12 +113,8 @@ const ListView: React.FC<ListViewProps> = ({
     if (columnType === 'date' && value) {
       const date = parseLocalDate(value);
       if (!date) return '—';
-      // Compact: the year is only shown when it is not the current one
-      return date.toLocaleDateString('en-US', {
-        ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' as const }),
-        month: 'short',
-        day: 'numeric',
-      });
+      // Month and day only; the year is in the hover text
+      return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     }
     return String(value);
   };
@@ -172,6 +163,12 @@ const ListView: React.FC<ListViewProps> = ({
           >☀️</button>
         </div>
       );
+    }
+
+    // Health: will it make its due date? The reason is on hover
+    if (column.key === 'health') {
+      const h = healthOf(issue, bucketOf(issue), todayDay());
+      return <span title={h.why} className={`px-2 py-0.5 rounded-full text-[12.5px] font-medium whitespace-nowrap ${HEALTH_PILL[h.level]}`}>{h.label}</span>;
     }
 
     // Special handling for issue key - make it a link to Jira
@@ -287,7 +284,7 @@ const ListView: React.FC<ListViewProps> = ({
       const d = parseLocalDate(String(v));
       return d ? d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : undefined;
     }
-    if (column.key === 'key' || column.key === 'important') return undefined;
+    if (column.key === 'key' || column.key === 'important' || column.key === 'health') return undefined;
     const full = Array.isArray(v) ? v.join(', ') : String(v);
     // Assignee has its own click (FE Team), explained on the name itself
     return column.filterable && column.key !== 'assignee' ? `${full}\nClick to filter by this value` : full;
@@ -334,7 +331,7 @@ const ListView: React.FC<ListViewProps> = ({
             {/* Rows */}
             {expandedGroups.has(groupKey) && issues.map((issue, index) => {
               const baseBg = index % 2 === 0 ? 'bg-white' : 'bg-gray-50';
-              const keyTint = rowBgColors.get(issue.key) || ''; // urgent (red) / attention (orange): only the Issue Key cell is coloured
+              const keyTint = rowBgColors.get(issue.key) || ''; // off track (red) / at risk (orange): only the Issue Key cell is colored
               return (
                 <div
                   key={issue.id}

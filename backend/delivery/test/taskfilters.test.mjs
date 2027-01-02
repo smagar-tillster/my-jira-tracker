@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 const T = await import('../../../frontend/src/utils/taskFilters.ts');
 
 test('there are nine quick filters, each with the icon and label it has always had, laid out two to a line in the agreed order', () => {
-  assert.deepEqual(T.QUICK_ROWS, [['important', 'myDay'], ['urgent', 'attention'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned'], ['claude']]);
+  assert.deepEqual(T.QUICK_ROWS, [['important', 'myDay'], ['offTrack', 'atRisk'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned'], ['claude']]);
   assert.deepEqual(T.QUICK_ROWS.flat().map((k) => `${T.QUICK_FILTERS[k].icon} ${T.QUICK_FILTERS[k].label}`),
-    ['⭐ Imp', '☀️ My Day', '🚨 Urgent', '⚠️ Attention', '📅 No Due Date', '📋 No Sub tasks', '👥 FE Team', '🙋 Unassigned', '💬 In Claude']);
+    ['⭐ Imp', '☀️ My Day', '🚨 Off Track', '⚠️ At Risk', '📅 No Due Date', '📋 No Sub tasks', '👥 FE Team', '🙋 Unassigned', '💬 In Claude']);
   assert.deepEqual(Object.keys(T.EMPTY_QUICK).sort(), [...T.QUICK_ROWS.flat()].sort());          // every filter is in a line, none twice
   assert.equal(new Set(T.QUICK_ROWS.flat()).size, 9);
   assert.ok(Object.values(T.EMPTY_QUICK).every((v) => v === false));
@@ -17,8 +17,8 @@ test('there are nine quick filters, each with the icon and label it has always h
 
 test('the count is how many quick filters are on, and the button label shows it only when there is one', () => {
   assert.equal(T.quickCount(T.EMPTY_QUICK), 0);
-  assert.equal(T.quickCount({ ...T.EMPTY_QUICK, urgent: true }), 1);
-  assert.equal(T.quickCount({ ...T.EMPTY_QUICK, urgent: true, feTeam: true, important: true }), 3);
+  assert.equal(T.quickCount({ ...T.EMPTY_QUICK, offTrack: true }), 1);
+  assert.equal(T.quickCount({ ...T.EMPTY_QUICK, offTrack: true, feTeam: true, important: true }), 3);
   assert.equal(T.quickCount(Object.fromEntries(Object.keys(T.EMPTY_QUICK).map((k) => [k, true]))), 9);
   assert.equal(T.additionalLabel(0), 'Filters');
   assert.equal(T.additionalLabel(1), 'Filters (1)');
@@ -88,15 +88,17 @@ test('the toolbar no longer draws the selected-filter pills with an x: the blue 
   assert.ok(tracker.includes('clearEverything') && tracker.includes('Clear</button>'));   // Clear Filters is still there
 });
 
-test('the top row is Search (filling the room left), the Jira filter, Refresh, Full Screen, then the filters accordion; Clear Filters and the count end line 2', async () => {
+test('the top row is Search (filling the room left), the Jira filter, Refresh, Full Screen, inside the scrolling area so it scrolls away; Clear Filters and the count end line 2', async () => {
   const fs = await import('node:fs');
   const src = fs.readFileSync(new URL('../../../frontend/src/components/JiraTasksTracker.tsx', import.meta.url), 'utf8');
   const top = src.slice(src.indexOf('data-toolbar="top"'), src.indexOf('id="tasks-filter-lines"'));
   const at = (t, s) => t.indexOf(s);
   assert.ok(at(top, 'placeholder="Search by key') > -1 && at(top, 'placeholder="Search by key') < at(top, '<JiraFilterDropdown'));
   assert.ok(at(top, '<JiraFilterDropdown') < at(top, 'aria-label="Refresh"') && at(top, 'aria-label="Refresh"') < at(top, 'aria-label="Full Screen"'));
-  assert.ok(at(top, 'aria-label="Full Screen"') < at(top, '<FiltersToggle'));                  // the accordion is beside Full Screen
-  assert.match(top, /<div className="flex-1 min-w-0">\s*<input/);                              // the search takes the room that is left
+  assert.ok(!src.includes('FiltersToggle'));                                                     // no button that folds the filters away
+  assert.ok(at(src, '[container-type:inline-size]') > -1 && at(src, '[container-type:inline-size]') < at(src, 'data-toolbar="all"'));   // the toolbar scrolls with the list
+  assert.match(src, /data-toolbar="all" className="sticky left-0 [^"]*w-\[100cqw\]/);                // and stays put when the list is scrolled sideways
+  assert.match(top, /<div className="flex-1 min-w-0">\s*<SearchInput/);                              // the search takes the room that is left
   assert.ok(!/max-w-/.test(top.slice(0, top.indexOf('<JiraFilterDropdown'))));                  // with no maximum width, so the row spans the full width
   assert.match(top, /w-\[232px\] shrink-0/);                                                    // the Jira filter keeps its width
   assert.ok(!src.includes('gridTemplateColumns') && !src.includes('col-start-'));              // no reserved column on the right: lines 1 and 2 use the full width
@@ -109,24 +111,15 @@ test('the top row is Search (filling the room left), the Jira filter, Refresh, F
   const line2 = src.slice(src.indexOf('data-toolbar="line2"'));
   assert.ok(at(line2, '<AdditionalFilters') < at(line2, '{clearAndCount}'));
   assert.match(line2, /<div className="ml-auto">\{clearAndCount\}<\/div>/);
-  assert.match(top, /\{!filtersOpen && clearAndCount\}/);
 });
 
-test('the filters accordion remembers its state safely, counts what is in use, and says so when the filters are hidden', () => {
+test('the count of filters in use', () => {
   const none = { filters: {}, searchTerm: '', quick: T.EMPTY_QUICK };
   assert.equal(T.activeFilterCount(none), 0);
   assert.equal(T.activeFilterCount({ ...none, searchTerm: 'abc' }), 1);
   assert.equal(T.activeFilterCount({ ...none, searchTerm: '  ' }), 0);
-  assert.equal(T.activeFilterCount({ filters: { issueType: ['Defect'], client: ['AA'], statusCategory: ['Done'] }, searchTerm: 'x', quick: { ...T.EMPTY_QUICK, urgent: true, feTeam: true } }), 3 + 1 + 2);
+  assert.equal(T.activeFilterCount({ filters: { issueType: ['Defect'], client: ['AA'], statusCategory: ['Done'] }, searchTerm: 'x', quick: { ...T.EMPTY_QUICK, offTrack: true, feTeam: true } }), 3 + 1 + 2);
   assert.equal(T.anyFilterActive(none), false); assert.equal(T.anyFilterActive({ ...none, quick: { ...T.EMPTY_QUICK, myDay: true } }), true);   // still the same rule
-  assert.equal(T.FILTERS_OPEN_KEY, 'tasks.filtersOpen');
-  assert.equal(T.parseFiltersOpen(null), true); assert.equal(T.parseFiltersOpen(undefined), true); assert.equal(T.parseFiltersOpen('1'), true);
-  assert.equal(T.parseFiltersOpen('0'), false); assert.equal(T.parseFiltersOpen('false'), false);
-  assert.equal(T.parseFiltersOpen('garbage'), true);                                              // a corrupt value means shown
-  assert.equal(T.filtersToggleLabel(true, 0), 'Filters');
-  assert.equal(T.filtersToggleLabel(true, 5), 'Filters');                                        // shown: the buttons themselves show what is selected
-  assert.equal(T.filtersToggleLabel(false, 0), 'Filters');
-  assert.equal(T.filtersToggleLabel(false, 3), 'Filters (3)');                                   // hidden with some in use: a count
 });
 
 test('full screen is controlled by App: an X centered in the header bar and Escape leave it, the old floating button is gone, and the page still works on its own', async () => {
@@ -159,9 +152,9 @@ test('Clear Filters is a small red button with an icon, so it stands out as the 
 test('the All, Sprint and Me pills are a little more compact than the other buttons, to leave room on the first line', async () => {
   const fs = await import('node:fs');
   const src = fs.readFileSync(new URL('../../../frontend/src/components/JiraTasksTracker.tsx', import.meta.url), 'utf8');
-  const m = /className=\{`(px-[\d.]+ py-[\d.]+ text-\[\d+px\]) transition-colors \$\{\s*sourceFilter === s/.exec(src);
+  const m = /className=\{`(px-[\d.]+ py-\[3px\] text-\[\d+px\]) transition-colors \$\{\s*sourceFilter === s/.exec(src);
   assert.ok(m, 'the source pills were not found');
-  assert.equal(m[1], 'px-2 py-1.5 text-[13px]');
+  assert.equal(m[1], 'px-2 py-[3px] text-[13px]');
   const px = Number(/px-([\d.]+)/.exec(m[1])[1]);
   assert.ok(px < 3, 'tighter than the other buttons (px-3)');
 });
@@ -177,8 +170,7 @@ test('while refreshing, the shimmer covers the whole toolbar: its layer is above
   const line2 = z(tracker, new RegExp(`data-toolbar="line2" className="[^"]*relative ${num} min-w-0"`));
   const jira = z(tracker, new RegExp(`className="relative ${num} jira-filter-dropdown`));
   assert.ok(overlay > line1 && overlay > line2 && overlay > jira, `overlay ${overlay} must be above line 1 (${line1}), line 2 (${line2}) and the Jira filter (${jira})`);
-  assert.match(tracker, /<ShimmerLoading filtersOpen=\{filtersOpen\} \/>/);                  // the skeleton follows the accordion
-  assert.match(shimmer, /filtersOpen = true/);
+  assert.match(tracker, /<ShimmerLoading \/>/);
   for (const row of ['top', 'line1', 'line2']) assert.ok(shimmer.includes(`data-shimmer="${row}"`), row);   // the same three rows as the toolbar
 });
 
@@ -191,7 +183,7 @@ test('line 1 is All, Sprint, Me, then the Status and View buttons, then Group By
   const seps = [...line1.matchAll(/<div className="h-6 w-px bg-gray-300" \/>/g)].map((m) => m.index);
   assert.equal(seps.length, 2);
   assert.ok(at('Source filter pills') > -1 && at('Source filter pills') < seps[0] && seps[0] < at('<StatusDropdown'));
-  assert.ok(at('<StatusDropdown') < at('<ViewDropdown') && at('<ViewDropdown') < seps[1] && seps[1] < at('Group By{'));
+  assert.ok(at('<StatusDropdown') < at('<ViewDropdown') && at('<ViewDropdown') < seps[1] && seps[1] < at('<GroupByMenu'));
 });
 
 test('the status counts follow All, Sprint and Me: the scope keeps the tickets of that source, and the three standard statuses are always there', async () => {

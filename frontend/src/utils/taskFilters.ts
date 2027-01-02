@@ -2,7 +2,7 @@
 // grouped in the Additional Filters popover, how many are on, whether anything at all is filtered (what Clear Filters shows for), and the button colors
 // (gray when off, blue when on, the same as the selected "All" source button).
 
-export type QuickKey = 'important' | 'myDay' | 'urgent' | 'attention' | 'noDueDate' | 'noSubtasks' | 'feTeam' | 'unassigned' | 'claude';
+export type QuickKey = 'important' | 'myDay' | 'offTrack' | 'atRisk' | 'noDueDate' | 'noSubtasks' | 'feTeam' | 'unassigned' | 'claude';
 export type QuickState = Record<QuickKey, boolean>;
 
 export interface QuickFilter { key: QuickKey; icon: string; label: string; title?: string }
@@ -11,8 +11,8 @@ export interface QuickFilter { key: QuickKey; icon: string; label: string; title
 export const QUICK_FILTERS: Record<QuickKey, QuickFilter> = {
   important:  { key: 'important',  icon: '⭐', label: 'Imp' },
   myDay:      { key: 'myDay',      icon: '☀️', label: 'My Day' },
-  urgent:     { key: 'urgent',     icon: '🚨', label: 'Urgent' },
-  attention:  { key: 'attention',  icon: '⚠️', label: 'Attention' },
+  offTrack:   { key: 'offTrack',   icon: '🚨', label: 'Off Track', title: 'Due or release date is past, or by the next working day, and not passed QA' },
+  atRisk:     { key: 'atRisk',     icon: '⚠️', label: 'At Risk', title: 'Blocked, due soon or not moving' },
   noDueDate:  { key: 'noDueDate',  icon: '📅', label: 'No Due Date' },
   noSubtasks: { key: 'noSubtasks', icon: '📋', label: 'No Sub tasks' },
   feTeam:     { key: 'feTeam',     icon: '👥', label: 'FE Team' },
@@ -21,9 +21,9 @@ export const QUICK_FILTERS: Record<QuickKey, QuickFilter> = {
 };
 
 /** The popover's lines, in order: two buttons to a line. */
-export const QUICK_ROWS: QuickKey[][] = [['important', 'myDay'], ['urgent', 'attention'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned'], ['claude']];
+export const QUICK_ROWS: QuickKey[][] = [['important', 'myDay'], ['offTrack', 'atRisk'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned'], ['claude']];
 
-export const EMPTY_QUICK: QuickState = { important: false, myDay: false, urgent: false, attention: false, noDueDate: false, noSubtasks: false, feTeam: false, unassigned: false, claude: false };
+export const EMPTY_QUICK: QuickState = { important: false, myDay: false, offTrack: false, atRisk: false, noDueDate: false, noSubtasks: false, feTeam: false, unassigned: false, claude: false };
 
 /** How many quick filters are on. */
 export const quickCount = (state: QuickState): number => (Object.keys(EMPTY_QUICK) as QuickKey[]).filter((k) => state[k]).length;
@@ -42,14 +42,9 @@ export const activeFilterCount = ({ filters, searchTerm, quick }: { filters: Rec
 export const anyFilterActive = (state: { filters: Record<string, unknown>; searchTerm: string; quick: QuickState }): boolean => activeFilterCount(state) > 0;
 
 // ---------------------------------------------------------------- the filters accordion (beside Full Screen)
-export const FILTERS_OPEN_KEY = 'tasks.filtersOpen';
-/** The saved choice: the filters are shown unless it was saved as closed. Anything else (nothing saved, a corrupt value) means shown. */
-export const parseFiltersOpen = (raw: string | null | undefined): boolean => !(raw === '0' || raw === 'false');
-/** "Filters", or "Filters (3)" when they are hidden and some are in use, so a hidden filter is never a surprise. */
-export const filtersToggleLabel = (open: boolean, count: number): string => (!open && count > 0 ? `Filters (${count})` : 'Filters');
 
 // ---------------------------------------------------------------- colors
-export const BTN = 'px-3 py-1.5 rounded-lg text-sm font-medium transition-colors';
+export const BTN = 'px-3 py-[3px] rounded-lg text-sm font-medium transition-colors';
 const ON = 'bg-blue-600 text-white hover:bg-blue-700';
 const OFF = 'bg-gray-200 text-gray-700 hover:bg-gray-300';
 /** A toggle or dropdown button: blue when selected, gray when not. */

@@ -107,7 +107,7 @@ function App() {
 
   const bellItems: BellItem[] = [
     ...(quickNew > 0
-      ? [{ id: 'quick-analysis', icon: '🔍', text: `Quick analysis: ${quickNew} new ticket${quickNew === 1 ? '' : 's'}`, detail: 'See the new tickets, FE suggestions and my priorities', onClick: () => openApp('quickAnalysis') }]
+      ? [{ id: 'quick-analysis', icon: '🔍', text: `Latest Updates: ${quickNew} new ticket${quickNew === 1 ? '' : 's'}`, detail: 'See the new tickets and what needs attention', onClick: () => openApp('quickAnalysis') }]
       : []),
     ...(reviewDrafts > 0
       ? [{ id: 'review-drafts', icon: '📝', text: `${reviewDrafts} PR review draft${reviewDrafts === 1 ? '' : 's'} ready`, detail: 'Read them and post from PR Reviews', onClick: () => { try { sessionStorage.setItem('mytracker.releases.subtab', 'reviews'); } catch { /* the page just opens on its default tab */ } openApp('releases'); window.dispatchEvent(new Event('releases-subtab')); } }]
@@ -285,7 +285,7 @@ function App() {
           />
         );
       case 'quickAnalysis':
-        return <QuickAnalysis active={activeId === 'quickAnalysis'} />;
+        return <QuickAnalysis active={activeId === 'quickAnalysis'} sprintIssues={issues} myIssues={myIssues} issuesLoading={loading || myLoading} />;
       case 'trends':
         return <Trends active={activeId === 'trends'} />;
       case 'releases':

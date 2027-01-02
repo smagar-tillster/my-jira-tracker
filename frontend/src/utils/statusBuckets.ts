@@ -66,3 +66,13 @@ export const orderGroups = <T extends HasStatus>(groups: Map<string, T[]>, mode:
   });
   return new Map(keys.map((k) => [k, groups.get(k) as T[]]));
 };
+
+// the long status names, cut so a narrow column can show them whole (the full name stays on hover)
+const SHORT_STATUS: Record<string, string> = {
+  'waiting for client': 'Wait: Client', 'waiting for clarification': 'Wait: Clarify', 'in development': 'In Dev', 'returned by qa': 'QA Return', 'ready for release': 'For Release',
+};
+export const shortStatus = (status: string): string => SHORT_STATUS[String(status).trim().toLowerCase()] ?? status;
+
+/** A ticket's epic: its parent's summary. A sub-task's parent is a ticket, not an epic, so it has none. */
+export const epicOf = (t: { issueType?: string; parentSummary?: string | null }): string =>
+  (/sub-?task/i.test(t.issueType ?? '') ? '' : String(t.parentSummary ?? '').trim()) || 'No Epic';

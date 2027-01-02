@@ -48,3 +48,14 @@ test('the missing-date filters narrow together', () => {
   assert.deepEqual(keys(['releaseDate']), ['A-1', 'A-2']);
   assert.deepEqual(keys(['releaseDate', 'dueDate']), ['A-1']);
 });
+
+test('the timeline follows Group By', () => {
+  const t = { client: 'AA, BB', status: 'To Do', dueDate: '2027-01-05', releaseDate: 'NA', fixVersions: [] };
+  assert.deepEqual(T.groupNames(t, 'client'), ['AA', 'BB']);
+  assert.deepEqual(T.groupNames(t, 'status'), ['To Do']);
+  assert.deepEqual(T.groupNames(t, null), ['All tickets']);
+  assert.deepEqual(T.groupNames(t, 'dueDate'), ['Jan 5, 2027']);
+  assert.deepEqual(T.groupNames(t, 'releaseDate'), ['No date']);
+  assert.deepEqual(T.groupNames(t, 'fixVersions'), ['Unset']);
+  assert.deepEqual(T.byDateName([['No date', 1], ['Jan 5, 2027', 2], ['Dec 1, 2026', 3]].map(([n, v]) => [n, [v]])).map(([n]) => n), ['Dec 1, 2026', 'Jan 5, 2027', 'No date']);
+});
