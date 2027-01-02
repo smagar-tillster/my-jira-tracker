@@ -4,7 +4,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { search } from '../../delivery/lib/jira.mjs';
 import { packetFor } from '../../delivery/lib/prpacket.mjs';
-import { loadPrLedger } from '../../delivery/lib/prledger.mjs';
+import { inferTenants, loadPrLedger } from '../../delivery/lib/prledger.mjs';
 import { knownDefectsMarkdown } from '../../delivery/lib/reviewcontext.mjs';
 import { loadLedger } from '../../delivery/lib/releases.mjs';
 import { tierFromView, reviewTierOf, partitionByTier } from '../../delivery/lib/reviewtier.mjs';
@@ -12,7 +12,7 @@ import { generateReview, createJobRunner } from '../../delivery/lib/reviewgen.mj
 import { generateDefectRow, loadProposal } from '../../delivery/lib/defectrow.mjs';
 import { relatedPrs, relatedMarkdown } from '../../delivery/lib/prrelated.mjs';
 import {
-  reviewConfig, listReviews, getReview, prepareDraft, commitDraft, anchorInline, editDraft, markSkipped, postReview,
+  reviewConfig, listReviews, getReview, prepareDraft, commitDraft, anchorInline, editDraft, markSkipped, postReview, pruneReviews,
   relatedReviews, relatedReviewsMarkdown, reviewId,
 } from '../../delivery/lib/reviews.mjs';
 
@@ -85,10 +85,12 @@ export const createReviewsRouter = ({ gh = realGh, now = () => Date.now(), claud
   router.get('/reviews', async (req, res) => {
     const { byKey } = await openPrs().catch(() => ({ byKey: new Map() }));
     const known = byKey.size > 0;
+    pruneReviews(now());
+    const tenants = new Set(Object.values(loadLedger().releases || {}).flatMap((r) => r.tenants || []).filter((t) => /^[A-Z]{2,6}(-[A-Z]{2,3})?$/.test(t) && t !== 'TI-XX'));
     const data = listReviews().map((r) => {
       const cur = byKey.get(`${r.repo}#${r.number}`);
       const current = r.status !== 'draft' ? null : !known ? null : !!cur && String(cur.headRefOid).startsWith(r.headSha.slice(0, 7));
-      return { ...r, current };
+      return { ...r, current, tenants: inferTenants({ title: r.title, tickets: [] }, [...tenants]) };
     });
     res.json({ success: true, data });
   });
@@ -121,7 +123,7 @@ export const createReviewsRouter = ({ gh = realGh, now = () => Date.now(), claud
   router.get('/reviews/queue', async (req, res) => {
     const { skipAuthors, skipTiers, minAgeMinutes } = reviewConfig();
     const { byKey, error } = await openPrs(true);
-    const have = new Set(listReviews().map((r) => reviewId(r.repo, r.number, r.headSha)));
+    const have = new Set(listReviews({ includePruned: true }).map((r) => reviewId(r.repo, r.number, r.headSha)));
     const candidates = [...byKey.values()]
       .filter((p) => !p.isDraft)
       .filter((p) => !(p.author?.is_bot || skipAuthors.includes(String(p.author?.login || '').toLowerCase())))
@@ -286,6 +288,16 @@ export const createReviewsRouter = ({ gh = realGh, now = () => Date.now(), claud
     const r = markSkipped(req.params.repo, req.params.number, req.params.sha);
     if (!r.ok) return fail(res, r);
     res.json({ success: true, data: r.draft });
+  });
+
+  // POST /api/reviews/skip-outdated — skips every draft whose PR is closed or has newer commits. Skips nothing if GitHub can't be read.
+  router.post('/reviews/skip-outdated', sameMachineOnly, async (req, res) => {
+    const { byKey, error } = await openPrs(true);
+    if (error) return res.status(502).json({ success: false, error: `Could not check the open PRs: ${error}` });
+    const old = listReviews().filter((r) => r.status === 'stale' || (r.status === 'draft' && !String(byKey.get(`${r.repo}#${r.number}`)?.headRefOid || '').startsWith(r.headSha.slice(0, 7))));
+    old.filter((r) => r.status === 'draft').forEach((r) => markSkipped(r.repo, r.number, r.headSha));
+    pruneReviews(now());
+    res.json({ success: true, data: { skipped: old.map((r) => `${r.repo}#${r.number}`) } });
   });
 
   // POST /api/reviews/:repo/:number/:sha/post — the one action that writes to GitHub. Needs {"confirm": true} from the user's click.

@@ -46,6 +46,60 @@ export function MultiSelect({ label, options, value, onChange, tone = 'purple' }
   );
 }
 
+/** One choice from a list, in the same style as MultiSelect. */
+export function SingleSelect({ label, options, value, onChange }: { label?: string; options: string[]; value: string; onChange: (v: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, []);
+  return (
+    <div className="relative" ref={ref}>
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-medium bg-purple-100 text-purple-800 hover:bg-purple-200">
+        <svg aria-hidden viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" fill="currentColor"><path d="M1.5 2h13a.5.5 0 0 1 .38.82L10 8.6V13.5a.5.5 0 0 1-.72.45l-2.5-1.25A.5.5 0 0 1 6.5 12.25V8.6L1.12 2.82A.5.5 0 0 1 1.5 2z" /></svg>
+        <span>{label ? `${label}: ` : ''}{value}</span>
+      </button>
+      {open && (
+        <div className="absolute z-40 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg py-1 min-w-[150px]">
+          {options.map(o => (
+            <button key={o} onClick={() => { onChange(o); setOpen(false); }}
+              className={`block w-full text-left px-3 py-1.5 text-sm hover:bg-gray-100 ${value === o ? 'font-semibold text-purple-700' : 'text-gray-700'}`}>{o}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Which groups are folded shut (all start open), with expand all and collapse all. */
+export function useFolds(names: string[]) {
+  const [shut, setShut] = useState<Set<string>>(new Set());
+  const allOpen = names.every(n => !shut.has(n));
+  return {
+    isOpen: (n: string) => !shut.has(n),
+    toggle: (n: string) => setShut(prev => { const next = new Set(prev); if (!next.delete(n)) next.add(n); return next; }),
+    allOpen,
+    toggleAll: () => setShut(allOpen ? new Set(names) : new Set()),
+    reset: () => setShut(new Set()),
+  };
+}
+
+export const ExpandAllButton = ({ allOpen, onClick }: { allOpen: boolean; onClick: () => void }) => (
+  <button onClick={onClick} className="px-3 py-1 rounded-lg text-sm font-medium bg-white ring-1 ring-gray-300 text-gray-700 hover:bg-gray-100 whitespace-nowrap">
+    {allOpen ? '▲ Collapse all' : '▼ Expand all'}
+  </button>
+);
+
+export const FoldHeader = ({ name, count, open, onClick }: { name: string; count: number; open: boolean; onClick: () => void }) => (
+  <h2 className="text-sm font-bold">
+    <button onClick={onClick} aria-expanded={open} className="w-full text-left py-1 px-1 rounded hover:bg-gray-100">
+      <span className="inline-block w-4 text-gray-500">{open ? '▾' : '▸'}</span>{name} <span className="font-normal text-gray-400">{count}</span>
+    </button>
+  </h2>
+);
+
 export function Modal({ title, subtitle, onClose, children }: { title: string; subtitle?: ReactNode; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };

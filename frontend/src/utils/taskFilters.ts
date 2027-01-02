@@ -2,7 +2,7 @@
 // grouped in the Additional Filters popover, how many are on, whether anything at all is filtered (what Clear Filters shows for), and the button colors
 // (gray when off, blue when on, the same as the selected "All" source button).
 
-export type QuickKey = 'important' | 'myDay' | 'offTrack' | 'atRisk' | 'noDueDate' | 'noSubtasks' | 'feTeam' | 'unassigned' | 'claude';
+export type QuickKey = 'important' | 'myDay' | 'offTrack' | 'atRisk' | 'onTrack' | 'noDate' | 'noDueDate' | 'noSubtasks' | 'feTeam' | 'unassigned' | 'claude';
 export type QuickState = Record<QuickKey, boolean>;
 
 export interface QuickFilter { key: QuickKey; icon: string; label: string; title?: string }
@@ -13,6 +13,8 @@ export const QUICK_FILTERS: Record<QuickKey, QuickFilter> = {
   myDay:      { key: 'myDay',      icon: '☀️', label: 'My Day' },
   offTrack:   { key: 'offTrack',   icon: '🚨', label: 'Off Track', title: 'Due or release date is past, or by the next working day, and not passed QA' },
   atRisk:     { key: 'atRisk',     icon: '⚠️', label: 'At Risk', title: 'Blocked, due soon or not moving' },
+  onTrack:    { key: 'onTrack',    icon: '✅', label: 'On Track', title: 'Enough time left, or passed QA' },
+  noDate:     { key: 'noDate',     icon: '➖', label: 'No Date', title: 'No due or release date, so health cannot be judged' },
   noDueDate:  { key: 'noDueDate',  icon: '📅', label: 'No Due Date' },
   noSubtasks: { key: 'noSubtasks', icon: '📋', label: 'No Sub tasks' },
   feTeam:     { key: 'feTeam',     icon: '👥', label: 'FE Team' },
@@ -21,9 +23,9 @@ export const QUICK_FILTERS: Record<QuickKey, QuickFilter> = {
 };
 
 /** The popover's lines, in order: two buttons to a line. */
-export const QUICK_ROWS: QuickKey[][] = [['important', 'myDay'], ['offTrack', 'atRisk'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned'], ['claude']];
+export const QUICK_ROWS: QuickKey[][] = [['important', 'myDay'], ['offTrack', 'atRisk'], ['onTrack', 'noDate'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned'], ['claude']];
 
-export const EMPTY_QUICK: QuickState = { important: false, myDay: false, offTrack: false, atRisk: false, noDueDate: false, noSubtasks: false, feTeam: false, unassigned: false, claude: false };
+export const EMPTY_QUICK: QuickState = { important: false, myDay: false, offTrack: false, atRisk: false, onTrack: false, noDate: false, noDueDate: false, noSubtasks: false, feTeam: false, unassigned: false, claude: false };
 
 /** How many quick filters are on. */
 export const quickCount = (state: QuickState): number => (Object.keys(EMPTY_QUICK) as QuickKey[]).filter((k) => state[k]).length;

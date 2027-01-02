@@ -303,7 +303,14 @@ export const parseSummary = (s) => {
 /** A release ticket is dated by the date in its title, else its due date (never the fix version). */
 export const dateOfRelease = (t) => { const m = t.summary.match(/(\d{4})[.-](\d{2})[.-](\d{2})/); return m ? `${m[1]}-${m[2]}-${m[3]}` : t.due || null; };
 
-const REL_FIELDS = ['summary', 'status', 'issuetype', 'assignee', 'duedate', 'fixVersions', 'components', 'labels', 'description', 'parent', FIELDS.client, 'updated'];
+// The "SW Version" tab on a release ticket: one field per service.
+const SW_FIELDS = { customfield_16064: 'mobilem8-web-service', customfield_16065: 'mobilem8-menu-service', customfield_16066: 'database-new-schema', customfield_16067: 'kiosk',
+  customfield_16068: 'portal-admin-app', customfield_16069: 'configuration-service', customfield_16070: 'deviceservice' };
+export const swVersions = (fields = {}) => Object.fromEntries(Object.entries(SW_FIELDS)
+  .map(([id, name]) => [name, adfText(fields[id]).trim()])
+  .filter(([, v]) => v && !/^unknown$/i.test(v)));
+
+const REL_FIELDS = [...Object.keys(SW_FIELDS), 'summary', 'status', 'issuetype', 'assignee', 'duedate', 'fixVersions', 'components', 'labels', 'description', 'parent', FIELDS.client, 'updated'];
 const chunk = (arr, n) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n));
 
 /**
@@ -325,7 +332,7 @@ export const syncReleases = async ({ minDate, maxDate, day, aliases = {}, known 
     const tenants = [...new Set((t.clients.length ? t.clients : [ps.tenantTok.toUpperCase()]).filter(Boolean).map(normTenant))];
     recs.push({ key: t.key, url: jiraUrl(t.key), title: t.summary, what: ps.what || t.summary, env: ps.env, titleComponents: ps.comps, components: t.components,
       tenants: tenants.length ? tenants : ['(unclear tenant)'], tenant: tenants[0] || '(unclear tenant)', date, status: t.status, statusCategory: t.statusCategory, done: t.statusCategory === 'Done',
-      assignee: t.assignee || '', fixVersions: t.fixVersions, versions: parsed.versions, rows: parsed.rows, otherKeys: parsed.otherKeys, notes: parsed.notes });
+      assignee: t.assignee || '', sw: swVersions(raw.fields), fixVersions: t.fixVersions, versions: parsed.versions, rows: parsed.rows, otherKeys: parsed.otherKeys, notes: parsed.notes });
   }
   const kmap = new Map(known);
   const needKeys = [...new Set(recs.flatMap((r) => [...r.rows.flatMap((x) => x.keys), ...r.otherKeys]))].filter((k) => !kmap.has(k));

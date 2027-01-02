@@ -154,21 +154,3 @@ export const uatProdDrift = (root, tenant) => {
   const b = readJson(path.join(root, tenant, 'prod', 'deploy.json'));
   return a && b ? diffDeploy(b, a) : [];
 };
-
-/** What a changed file is: software (deploy.json), menu, assets, content (docs/translations), promos, loyalty, or config. */
-export const categoryOf = (c) => {
-  if (c.scope === 'config') return 'config';
-  const p = c.path.slice(c.path.indexOf(`/${c.env}/`) + c.env.length + 2);
-  if (p === 'deploy.json') return 'software';
-  const top = p.split('/')[0];
-  return ({ menu: 'menu', media: 'assets', docs: 'content', promos: 'promos', loyalty: 'loyalty' })[top] || 'config';
-};
-
-/** Change rows (UAT and PROD only) between two local days, each with its category. */
-export const changesBetween = ({ from, to, envs = [], tenants = [] }) => {
-  const day = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-  const rows = getDb().prepare('SELECT id, tenant, at, scope, env, kind, path, summary, detail FROM tenant_changes ORDER BY at DESC, id DESC').all();
-  return rows.filter((r) => day(r.at) >= from && day(r.at) <= to && r.env !== 'dev'
-    && (!envs.length || envs.includes(r.env.toUpperCase())) && (!tenants.length || tenants.includes(r.tenant)))
-    .map((r) => ({ ...r, day: day(r.at), category: categoryOf(r), detail: r.detail ? JSON.parse(r.detail) : null }));
-};

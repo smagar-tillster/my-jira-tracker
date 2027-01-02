@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 
 const T = await import('../../../frontend/src/utils/taskFilters.ts');
 
-test('there are nine quick filters, each with the icon and label it has always had, laid out two to a line in the agreed order', () => {
-  assert.deepEqual(T.QUICK_ROWS, [['important', 'myDay'], ['offTrack', 'atRisk'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned'], ['claude']]);
+test('there are eleven quick filters, each with the icon and label it has always had, laid out two to a line in the agreed order', () => {
+  assert.deepEqual(T.QUICK_ROWS, [['important', 'myDay'], ['offTrack', 'atRisk'], ['onTrack', 'noDate'], ['noDueDate', 'noSubtasks'], ['feTeam', 'unassigned'], ['claude']]);
   assert.deepEqual(T.QUICK_ROWS.flat().map((k) => `${T.QUICK_FILTERS[k].icon} ${T.QUICK_FILTERS[k].label}`),
-    ['⭐ Imp', '☀️ My Day', '🚨 Off Track', '⚠️ At Risk', '📅 No Due Date', '📋 No Sub tasks', '👥 FE Team', '🙋 Unassigned', '💬 In Claude']);
+    ['⭐ Imp', '☀️ My Day', '🚨 Off Track', '⚠️ At Risk', '✅ On Track', '➖ No Date', '📅 No Due Date', '📋 No Sub tasks', '👥 FE Team', '🙋 Unassigned', '💬 In Claude']);
   assert.deepEqual(Object.keys(T.EMPTY_QUICK).sort(), [...T.QUICK_ROWS.flat()].sort());          // every filter is in a line, none twice
-  assert.equal(new Set(T.QUICK_ROWS.flat()).size, 9);
+  assert.equal(new Set(T.QUICK_ROWS.flat()).size, 11);
   assert.ok(Object.values(T.EMPTY_QUICK).every((v) => v === false));
   assert.match(T.QUICK_FILTERS.unassigned.title, /nobody is assigned/);
 });
@@ -19,7 +19,7 @@ test('the count is how many quick filters are on, and the button label shows it 
   assert.equal(T.quickCount(T.EMPTY_QUICK), 0);
   assert.equal(T.quickCount({ ...T.EMPTY_QUICK, offTrack: true }), 1);
   assert.equal(T.quickCount({ ...T.EMPTY_QUICK, offTrack: true, feTeam: true, important: true }), 3);
-  assert.equal(T.quickCount(Object.fromEntries(Object.keys(T.EMPTY_QUICK).map((k) => [k, true]))), 9);
+  assert.equal(T.quickCount(Object.fromEntries(Object.keys(T.EMPTY_QUICK).map((k) => [k, true]))), 11);
   assert.equal(T.additionalLabel(0), 'Filters');
   assert.equal(T.additionalLabel(1), 'Filters (1)');
   assert.equal(T.additionalLabel(9), 'Filters (9)');

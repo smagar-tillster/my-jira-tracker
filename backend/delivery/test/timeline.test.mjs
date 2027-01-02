@@ -59,3 +59,10 @@ test('the timeline follows Group By', () => {
   assert.deepEqual(T.groupNames(t, 'fixVersions'), ['Unset']);
   assert.deepEqual(T.byDateName([['No date', 1], ['Jan 5, 2027', 2], ['Dec 1, 2026', 3]].map(([n, v]) => [n, [v]])).map(([n]) => n), ['Dec 1, 2026', 'Jan 5, 2027', 'No date']);
 });
+
+test('a timeline short desc is three telling words', () => {
+  assert.equal(T.shortDesc('PENN-US: [BE] Support Agilisys Room Charge <UAT 3/16/27>'), 'BE · Agilisys Room Charge');
+  assert.equal(T.shortDesc('KFC-MX: Implement Salesforce Loyalty in Kiosk UI'), 'Salesforce Loyalty Kiosk');
+  assert.equal(T.shortDesc('BK-ES: Rewards screen redesign'), 'Rewards screen redesign');
+  assert.equal(T.shortDesc('[UAT DUE 1/21]'), '[UAT DUE 1/21]');
+});

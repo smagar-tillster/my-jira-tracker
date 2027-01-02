@@ -67,3 +67,18 @@ export const groupNames = (ticket: object, column: string | null): string[] => {
 /** Date groups read in date order, "No date" last. */
 export const byDateName = <T>(groups: [string, T[]][]): [string, T[]][] => [...groups].sort(([a], [b]) => (Date.parse(a) || Infinity) - (Date.parse(b) || Infinity) || 0);
 export const isDateColumn = (column: string | null): boolean => !!column && DATE_COLUMNS.includes(column);
+
+const FILLER = new Set(['a', 'an', 'the', 'and', 'or', 'for', 'to', 'in', 'on', 'of', 'with', 'from', 'by', 'at', 'as', 'is', 'be', 'new', 'add', 'support', 'implement', 'update']);
+/** A summary cut to three words for the timeline: without the client prefix, bracketed notes and filler words. A [BE] or [FE] tag stays in front. */
+export const shortDesc = (summary: string): string => {
+  const side = /\[(BE|FE)\]/i.exec(summary)?.[1].toUpperCase();
+  const words = summary
+    .replace(/\[[^\]]*\]|<[^>]*>|\([^)]*\)/g, ' ')
+    .replace(/^(\s*[A-Z0-9]+(-[A-Z0-9]+)+\s*[:|–-])+/, ' ')
+    .split(/\s+/)
+    .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .filter((w) => w && !FILLER.has(w.toLowerCase()))
+    .slice(0, 3)
+    .join(' ');
+  return words ? (side ? `${side} · ${words}` : words) : summary;
+};

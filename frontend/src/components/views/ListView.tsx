@@ -15,6 +15,7 @@ interface ListViewProps {
   onToggleFilterValue: (column: string, value: string) => void;
   feTeamMembers: string[];
   onToggleFETeam: (assignee: string) => void;
+  onToggleHealth?: (level: HealthLevel) => void;
   // Defaults to expanding the first group (matches the main List page). Pass false to start
   // every group collapsed instead (e.g. client sub-groups nested under a Region).
   defaultExpandFirst?: boolean;
@@ -78,6 +79,7 @@ const ListView: React.FC<ListViewProps> = ({
   onToggleFilterValue,
   feTeamMembers,
   onToggleFETeam,
+  onToggleHealth,
   defaultExpandFirst = true,
   showGroupCounts = false,
   showHeader = true,
@@ -168,7 +170,7 @@ const ListView: React.FC<ListViewProps> = ({
     // Health: will it make its due date? The reason is on hover
     if (column.key === 'health') {
       const h = healthOf(issue, bucketOf(issue), todayDay());
-      return <span title={h.why} className={`px-2 py-0.5 rounded-full text-[12.5px] font-medium whitespace-nowrap ${HEALTH_PILL[h.level]}`}>{h.label}</span>;
+      return <button type="button" onClick={() => onToggleHealth?.(h.level)} title={`${h.why}\nClick to filter by this value`} className={`px-2 py-0.5 rounded-full text-[12.5px] font-medium whitespace-nowrap hover:underline ${HEALTH_PILL[h.level]}`}>{h.label}</button>;
     }
 
     // Special handling for issue key - make it a link to Jira
@@ -306,7 +308,8 @@ const ListView: React.FC<ListViewProps> = ({
   );
 
   return (
-    <div className="bg-gray-200 pb-2" style={{ minWidth: minTotal }}>
+    // contain: a long summary must not widen the table; it takes the screen's spare width and no more
+    <div className="bg-gray-200 pb-2 [contain:inline-size]" style={{ minWidth: minTotal }}>
       {showHeader && <ListHeader visibleColumns={visibleColumns} sortConfig={sortConfig} onSort={onSort} />}
 
       {Array.from(groupedIssues.entries()).map(([groupKey, issues]) => {
