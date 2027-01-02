@@ -1,8 +1,15 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { spawn } from 'child_process';
+import { spawn, execFile } from 'child_process';
 import { fileURLToPath } from 'url';
+import { loadLedger } from '../../delivery/lib/releases.mjs';
+import { releaseReport } from '../../delivery/lib/releasereport.mjs';
+import { loadPrLedger } from '../../delivery/lib/prledger.mjs';
+import { repoUpdates, buildsByPr } from '../../delivery/lib/repoupdates.mjs';
+import { KIOSK_ROOT, repoStamp } from '../services/changes/repos.js';
+import * as s3sync from '../services/tenants/s3sync.js';
+import { sameMachineOnly } from './reviews.js';
 
 // Release & PRs data for the My Tracker tabs. The data file is written by backend/delivery/scripts/daily.mjs
 // (the "Run latest report" button below); this route only filters it. Read-only for Jira and GitHub.
@@ -20,10 +27,6 @@ const loadData = () => {
 const configuredRepos = () => {
   try { return JSON.parse(fs.readFileSync(path.join(DELIVERY_DIR, 'config.json'), 'utf8')).repos || []; } catch { return []; }
 };
-const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
-const byTenant = (rows, tenants) => (tenants.length ? rows.filter((r) => r.tenants.some((t) => tenants.includes(t))) : rows);
-const byEnv = (rows, envs) => (envs.length ? rows.filter((r) => r.envFlags.some((e) => envs.includes(e))) : rows);
-const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const noData = (res) => res.status(404).json({ success: false, error: 'No delivery data yet. Click "Run latest report".' });
 
 // GET /api/delivery/meta
@@ -34,38 +37,55 @@ router.get('/delivery/meta', (req, res) => {
     counts: { releases: d.releases.length, toRelease: d.toRelease.length, prsToday: d.prs.filter((p) => p.day === d.day).length, prsPendingAi: d.pendingAi || 0, openPrs: (d.openPrs || []).length } } });
 });
 
-// GET /api/delivery/released?from=YYYY-MM-DD&to=YYYY-MM-DD&tenant=A,B&env=UAT/LAB,PROD   (default: the last released day)
-router.get('/delivery/released', (req, res) => {
-  const d = loadData();
-  if (!d) return noData(res);
-  const from = req.query.from || req.query.to || d.lastReleasedDay || d.day;
-  const to = req.query.to || req.query.from || d.lastReleasedDay || d.day;
-  const rows = byEnv(byTenant(d.releases.filter((r) => r.date >= from && r.date <= to), list(req.query.tenant)), list(req.query.env));
-  res.json({ success: true, data: { from, to, lastReleasedDay: d.lastReleasedDay, rows } });
+// GET /api/delivery/release-report — the Releases tab: every release of the last two months, with the S3 check against the local copy.
+router.get('/delivery/release-report', (req, res) => {
+  try {
+    const ledger = loadLedger();
+    if (!ledger.updated) return noData(res);
+    const n = new Date();
+    const today = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    res.json({ success: true, data: { today, updated: ledger.updated, rows: releaseReport({ ledger, today }) } });
+  } catch (e) { console.error('Release report failed:', e.message); res.status(500).json({ success: false, error: 'Internal server error' }); }
 });
 
-// GET /api/delivery/to-release?tenant=&env=   (always today)
-router.get('/delivery/to-release', (req, res) => {
-  const d = loadData();
-  if (!d) return noData(res);
-  const rows = byEnv(byTenant(d.toRelease, list(req.query.tenant)), list(req.query.env));
-  res.json({ success: true, data: { day: d.day, rows } });
-});
+// The S3 Sync section. Refresh copies the bucket to the local folder with the user's own AWS login, so only this Mac may start it.
+const AWS_AUTH = /ExpiredToken|token (has )?expired|Unable to locate credentials|InvalidAccessKeyId|SignatureDoesNotMatch|SSO|credentials/i;
+const s3State = () => {
+  const s = s3sync.status();
+  const failed = s.state === 'error' ? s.error : s.errors?.length ? `${s.errors.length} folder(s) did not sync: ${s.errors[0]}` : null;
+  return { state: failed ? 'error' : s.state, done: s.done || 0, total: s.total || 0, finishedAt: s.finishedAt || null, mirrorExists: s.mirrorExists,
+    error: failed && (AWS_AUTH.test(failed) ? 'AWS login expired or missing. Log in to AWS, then press Refresh.' : failed) };
+};
+router.get('/delivery/s3-sync', (req, res) => res.json({ success: true, data: s3State() }));
+router.post('/delivery/s3-sync', sameMachineOnly, (req, res) => { s3sync.startRefresh(); res.status(202).json({ success: true, data: s3State() }); });
 
-// GET /api/delivery/prs?from=YYYY-MM-DD&to=YYYY-MM-DD   merged PRs by merge date (default: today)
-router.get('/delivery/prs', (req, res) => {
-  const d = loadData();
-  if (!d) return noData(res);
-  const from = isDay(req.query.from) ? req.query.from : (isDay(req.query.to) ? req.query.to : d.day);
-  const to = isDay(req.query.to) ? req.query.to : from;
-  res.json({ success: true, data: { from, to, rows: d.prs.filter((p) => p.day >= from && p.day <= to) } });
+// GET /api/delivery/repo-updates — the Repo updates tab: PRs of the last two months; merged ones with the build that carries them.
+const git = (repo, args) => new Promise((resolve) => {
+  execFile('git', ['-C', path.join(KIOSK_ROOT, repo), ...args], { timeout: 30000, maxBuffer: 50 * 1024 * 1024 }, (err, out) => resolve(err ? null : out));
 });
-
-// GET /api/delivery/open-prs
-router.get('/delivery/open-prs', (req, res) => {
+let buildCache = { stamp: null, repos: new Map() };
+const buildsFor = async (repo) => {
+  if (!buildCache.repos.has(repo)) {
+    const [log, tags] = await Promise.all([
+      git(repo, ['log', '--all', '--since=100.days', '--format=%H%x1f%P%x1f%ct%x1f%s']),
+      git(repo, ['for-each-ref', '--sort=creatordate', '--format=%(refname:short)|%(creatordate:short)|%(objectname)|%(*objectname)', 'refs/tags']),
+    ]);
+    buildCache.repos.set(repo, log === null || tags === null ? null : buildsByPr(log, tags));
+  }
+  return buildCache.repos.get(repo);
+};
+router.get('/delivery/repo-updates', async (req, res) => {
   const d = loadData();
   if (!d) return noData(res);
-  res.json({ success: true, data: { rows: d.openPrs || [] } });
+  try {
+    const stamp = repoStamp();
+    if (stamp !== buildCache.stamp) buildCache = { stamp, repos: new Map() };
+    const known = (d.tenants || []).filter((t) => /^[A-Z]{2,6}(-[A-Z]{2,3})?$/.test(t) && t !== 'TI-XX');
+    const now = new Date();
+    const day = (t) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+    const rows = await repoUpdates({ ledgerPrs: Object.values(loadPrLedger().prs), dataPrs: d.prs, openPrs: d.openPrs || [], known, from: day(new Date(now.getTime() - 62 * 86400000)), buildsFor });
+    res.json({ success: true, data: { today: day(now), fetchedAt: d.prsGeneratedAt || d.generatedAt, rows } });
+  } catch (e) { console.error('Repo updates failed:', e.message); res.status(500).json({ success: false, error: 'Internal server error' }); }
 });
 
 // ---- Run latest report / Fetch latest PRs: one at a time (both write the same data file).

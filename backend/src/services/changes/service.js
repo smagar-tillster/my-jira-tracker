@@ -1,10 +1,7 @@
-// The Changes tab: what changed in the kiosk repos (by build) and in the S3 bucket (software, menu, assets, content, config), over a date range,
-// tied to the release tickets. Refresh = git fetch on the repos, then the S3 sync; one run at a time, polled; the app shows a notice when it ends.
+// Repo updates: what changed in the kiosk repos, by merged PR and by build (tag), tied to the release tickets.
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import * as s3sync from '../tenants/s3sync.js';
-import { changesBetween } from '../tenants/s3.js';
 import fsStat from 'fs';
 import { repoBuilds, fetchAll, listRepos, localDay, repoStamp, KIOSK_ROOT } from './repos.js';
 
@@ -14,8 +11,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = () => (process.env.NGK_DATA_DIR ? path.resolve(process.env.NGK_DATA_DIR) : path.resolve(HERE, '../../../data/delivery'));
 const loadDelivery = () => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR(), '.cache', 'data', 'delivery.json'), 'utf8')); } catch { return null; } };
 
-export const CATEGORIES = ['software', 'menu', 'assets', 'content', 'promos', 'loyalty', 'config'];
-const AUTH = /ExpiredToken|token (has )?expired|Unable to locate credentials|InvalidAccessKeyId|SignatureDoesNotMatch|SSO|credentials/i;
 
 const clean = (subject, key) => subject.replace(new RegExp(`^${key}\\s*[:-]?\\s*`), '').replace(/^[A-Za-z]{2,6}-[A-Za-z]{2,6}(?:-[A-Za-z]+)?\s*[:-]\s*/, '').trim();
 /** Fix, feature, improvement or other: from the words of the ticket title and its commits. */
@@ -68,24 +63,6 @@ export const reposPart = async ({ from, to, tenants = [] }) => {
   return { repos, releases, known };
 };
 
-export const report = async ({ from, to, envs = [], tenants = [] }) => {
-  const delivery = loadDelivery();
-  const releases = delivery?.releases || [];
-  const known = delivery?.tenants || [];
-  const rows = changesBetween({ from, to, envs, tenants });
-  const near = (t, env) => releases.filter((r) => r.tenants.includes(t) && r.date >= addDays(from, -1) && r.date <= addDays(to, 1) && (!env || r.envFlags.some((e) => e === env.toUpperCase() || (env === 'uat' && e === 'UAT/LAB'))));
-  const byT = new Map();
-  for (const r of rows) {
-    const t = byT.get(r.tenant) || byT.set(r.tenant, { tenant: r.tenant, envs: new Set(), count: 0, groups: {} }).get(r.tenant);
-    t.envs.add(r.env.toUpperCase()); t.count += 1;
-    const g = (t.groups[r.category] ||= []);
-    g.push({ id: r.id, env: r.env.toUpperCase(), day: r.day, at: r.at, kind: r.kind, summary: r.summary, path: r.path, lines: r.detail?.lines || [] });
-  }
-  const s3 = [...byT.values()].map((t) => ({ ...t, envs: [...t.envs].sort(), releases: [...new Map(near(t.tenant).map((r) => [r.key, slimRelease(r)])).values()] }))
-    .sort((a, b) => a.tenant.localeCompare(b.tenant));
-  return { from, to, s3, categories: CATEGORIES, tenants: known, envs: ['UAT', 'PROD'] };
-};
-
 const eachDay = (from, to) => { const out = []; for (let d = from; d <= to && out.length < 400; d = addDays(d, 1)) out.push(d); return out; };
 
 /** Merged PRs in the range (from the PR ledger the daily report keeps), each with the Jira titles, the commits that carry them and the build (tag) they shipped in. */
@@ -132,31 +109,4 @@ export const reposReport = async ({ from, to, tenants = [] }) => {
   repoCache.set(key, { stamp, value });
   value.catch(() => repoCache.delete(key));
   return value;
-};
-
-// ---------------------------------------------------------------- refresh job
-let job = { state: 'idle' };
-export const status = () => ({ ...job, s3: s3sync.status() });
-export const resetJob = () => { job = { state: 'idle' }; };
-
-/** Starts the S3 sync, then the scan of what changed. `deps` are for tests. */
-export const startRefresh = ({ s3 = s3sync } = {}) => {
-  if (job.state === 'running') return status();
-  job = { state: 'running', phase: 's3', startedAt: new Date().toISOString() };
-  const mine = job;
-  (async () => {
-    try {
-      s3.startRefresh({});
-      for (;;) { await new Promise((r) => setTimeout(r, 400)); if (s3.status().state !== 'running') break; }
-      const st = s3.status();
-      if (st.state === 'error') {
-        const auth = AUTH.test(st.error || '');
-        Object.assign(mine, { state: 'error', authError: auth, error: auth ? 'AWS login expired or missing: log in to AWS again, then press Refresh.' : st.error, detail: st.error });
-      } else {
-        Object.assign(mine, { state: 'done', baseline: st.baseline, changes: st.changes, s3Errors: st.errors || [] });
-      }
-    } catch (e) { Object.assign(mine, { state: 'error', error: e.message }); }
-    mine.finishedAt = new Date().toISOString();
-  })();
-  return status();
 };

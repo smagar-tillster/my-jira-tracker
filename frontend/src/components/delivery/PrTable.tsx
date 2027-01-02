@@ -254,7 +254,7 @@ export default function PrTable({ rows, open, empty, onChanged, controls, reveal
       <ListControls groups={GROUPS} groupBy={groupBy} onGroupBy={setGroupBy} query={query} onQuery={setQuery} shown={visible.length} total={rows.length} unit="PR" extra={<>{controls}<FetchPrsButton counts={counts} /></>} allOpen={allOpen} onToggleAll={toggleAll} placeholder="Search PR #, ticket or title…" />
       {visible.length === 0 ? <div className="p-8 text-center text-gray-400">Nothing matches &ldquo;{query.trim()}&rdquo;.</div> : (
       <TenantGroupList command={cmd} onAllOpenChange={setAllOpen} items={visible} tenantsOf={byClient ? prTenants : prRepo} unit="PR" summary={prs => byClient ? prSummary(prs, open) : repoSummary(prs, open)}
-        reveal={reveal} groupLabel={groupLabel} expandAll={!!query.trim()} order={mostFirst} orderLabel="most PRs first" hideIntro>
+        reveal={reveal} groupLabel={groupLabel} expandAll={!!query.trim() || rows.length === 1} order={mostFirst} orderLabel="most PRs first" hideIntro>
         {prs => (
             <table className="w-full table-fixed text-[14px] leading-[22px] [overflow-wrap:anywhere]">
               <thead className="bg-gray-50 text-left text-[13px] font-semibold text-gray-600 border-b border-gray-200">
