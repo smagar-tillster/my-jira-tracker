@@ -57,7 +57,7 @@ const DEFAULT_COLUMNS: Column[] = [
 // Columns shown in the List table. The others stay defined above, so their filters, sorting and group-by keep working; they are just
 // not shown (Source, Created, Status Category, Fix Version, Parent Summary, time tracking).
 const LIST_COLUMN_WIDTHS: Record<string, number> = {
-  important: 66, issueType: 76, key: 112, summary: 500, status: 140, health: 90, assignee: 130,
+  important: 66, issueType: 76, key: 112, summary: 549, status: 140, health: 90, assignee: 130,
   dueDate: 72, releaseDate: 98, plannedUatDate: 72, client: 104, components: 140, fixVersions: 260,
 };
 // shorter headings, so the date columns only take the room a date needs
@@ -193,6 +193,8 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
   const [showMyDayOnly, setShowMyDayOnly]         = useState(false);
   const [showOffTrackOnly, setShowOffTrackOnly]   = useState(false);
   const [showAtRiskOnly, setShowAtRiskOnly]       = useState(false);
+  const [showOnTrackOnly, setShowOnTrackOnly]     = useState(false);
+  const [showNoDateOnly, setShowNoDateOnly]       = useState(false);
   const [showNoDueDate, setShowNoDueDate]         = useState(false);
   const [showFETeamOnly, setShowFETeamOnly]       = useState(false);
   const [showNoSubtasks, setShowNoSubtasks]       = useState(false);
@@ -261,11 +263,11 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
 
   // The quick filters as one object, for the Additional Filters popover, its count and Clear Filters
   const quick: QuickState = {
-    important: showImportantOnly, myDay: showMyDayOnly, offTrack: showOffTrackOnly, atRisk: showAtRiskOnly,
+    important: showImportantOnly, myDay: showMyDayOnly, offTrack: showOffTrackOnly, atRisk: showAtRiskOnly, onTrack: showOnTrackOnly, noDate: showNoDateOnly,
     noDueDate: showNoDueDate, noSubtasks: showNoSubtasks, feTeam: showFETeamOnly, unassigned: showUnassigned, claude: showClaude,
   };
   const quickSetters: Record<QuickKey, React.Dispatch<React.SetStateAction<boolean>>> = {
-    important: setShowImportantOnly, myDay: setShowMyDayOnly, offTrack: setShowOffTrackOnly, atRisk: setShowAtRiskOnly,
+    important: setShowImportantOnly, myDay: setShowMyDayOnly, offTrack: setShowOffTrackOnly, atRisk: setShowAtRiskOnly, onTrack: setShowOnTrackOnly, noDate: setShowNoDateOnly,
     noDueDate: setShowNoDueDate, noSubtasks: setShowNoSubtasks, feTeam: setShowFETeamOnly, unassigned: setShowUnassigned, claude: setShowClaude,
   };
   const toggleQuick = (key: QuickKey) => quickSetters[key](v => !v);
@@ -355,9 +357,9 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
     // 2. Quick-filter toggles
     if (showImportantOnly) r = r.filter(i => i.important);
     if (showMyDayOnly)     r = r.filter(i => i.myDay);
-    if (showOffTrackOnly || showAtRiskOnly) {   // a ticket is one or the other, so both on shows both
+    if (showOffTrackOnly || showAtRiskOnly || showOnTrackOnly || showNoDateOnly) {   // a ticket has one health, so several on show all of them
       const today = todayDay();
-      r = r.filter(i => { const level = healthOf(i, bucketOf(i), today).level; return (showOffTrackOnly && level === 'off') || (showAtRiskOnly && level === 'risk'); });
+      r = r.filter(i => { const level = healthOf(i, bucketOf(i), today).level; return (showOffTrackOnly && level === 'off') || (showAtRiskOnly && level === 'risk') || (showOnTrackOnly && level === 'ok') || (showNoDateOnly && level === 'none'); });
     }
     if (showNoDueDate)     r = r.filter(i => !i.dueDate);
     if (showFETeamOnly)    r = r.filter(i => feTeamMembers.includes(i.assignee));
@@ -376,7 +378,7 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
     // Grouped lists: the group with the most aligned tickets first
     const g = groupConfig.column ? orderGroups(grouped, 'aligned-desc') : grouped;
     return { filteredIssues: f, sortedIssues: s, groupedIssues: g };
-  }, [mergedIssues, effectiveSprintIssues, myIssues, sourceFilter, showImportantOnly, showMyDayOnly, showOffTrackOnly, showAtRiskOnly, showNoDueDate, showFETeamOnly, showNoSubtasks, showUnassigned, showClaude, claudeSessions, feTeamMembers, filters, effectiveSCFilter, debouncedSearch, sortConfig, groupConfig]);
+  }, [mergedIssues, effectiveSprintIssues, myIssues, sourceFilter, showImportantOnly, showMyDayOnly, showOffTrackOnly, showAtRiskOnly, showOnTrackOnly, showNoDateOnly, showNoDueDate, showFETeamOnly, showNoSubtasks, showUnassigned, showClaude, claudeSessions, feTeamMembers, filters, effectiveSCFilter, debouncedSearch, sortConfig, groupConfig]);
 
   // Pre-compute occurrence counts for dropdown options so countFn is O(1)
   const occurrenceCounts = useMemo(() => {
@@ -557,6 +559,7 @@ const JiraTasksTracker: React.FC<JiraTasksTrackerProps> = ({
           <ListView groupedIssues={groupedIssues} visibleColumns={visibleColumns}
             showGroupCounts={!!groupConfig.column && groupConfig.column !== 'status'}
             sortConfig={sortConfig} onSort={handleSort} onToggleFilterValue={toggleFilterValue}
+            onToggleHealth={(level) => toggleQuick(({ off: 'offTrack', risk: 'atRisk', ok: 'onTrack', none: 'noDate' } as const)[level])}
             feTeamMembers={feTeamMembers} onToggleFETeam={toggleFETeamMember} />
         ) : viewMode === 'board' ? (
           <DueDateBoard issues={sortedIssues} dateType={boardDateType} />

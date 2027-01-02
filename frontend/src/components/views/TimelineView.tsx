@@ -5,7 +5,7 @@ import { bucketOf } from '../../utils/statusBuckets';
 import { ChipTone, chipTone, DEFAULT_TONES } from '../../utils/dueBoard';
 import { parseLocalDate } from '../../utils/dateUtils';
 import { jiraApi, jiraIcon } from '../../services/api';
-import { SLOTS, DateField, Tone, dayLabel, dayOf, byDateName, groupByTenant, groupNames, isDateColumn, missingDates, mondayOf, slotOf, sprintStartOf, todayDay, workingDays } from '../../utils/timeline';
+import { SLOTS, DateField, Tone, dayLabel, dayOf, byDateName, groupByTenant, groupNames, isDateColumn, missingDates, shortDesc, mondayOf, slotOf, sprintStartOf, todayDay, workingDays } from '../../utils/timeline';
 
 // due is blue, planned UAT purple, release green; an overdue ticket turns its badges and line red; a done one is gray
 const DUE: Record<Tone, string> = { planned: 'bg-blue-500', overdue: 'bg-red-500', done: 'bg-gray-400' };
@@ -184,7 +184,7 @@ const TimelineView: React.FC<{ issues: JiraIssue[]; sprintIssues: JiraIssue[]; g
                       ? <img src={jiraIcon(i.issueTypeIcon)} alt={i.issueType} title={i.issueType} className="shrink-0 w-4 h-4" />
                       : <span title={i.issueType} aria-label={i.issueType} className="shrink-0 w-4 h-4 rounded bg-gray-200 text-gray-600 text-[10px] font-semibold flex items-center justify-center">{i.issueType.charAt(0)}</span>}
                     <a href={i.url} target="_blank" rel="noreferrer" className="shrink-0 font-medium text-blue-700 hover:underline">{i.key}</a>
-                    <span className={`flex-1 rounded px-1.5 py-0.5 text-gray-800 ${starred(i) ? 'bg-gradient-to-r from-amber-200 via-amber-100 to-amber-50/0' : ''}`} title={`${i.summary} · ${i.status}`}>{i.summary}</span>
+                    <span className={`flex-1 rounded px-1.5 py-0.5 text-gray-800 ${starred(i) ? 'bg-gradient-to-r from-amber-200 via-amber-100 to-amber-50/0' : ''}`} title={`${i.summary} · ${i.status}`}>{shortDesc(i.summary)}</span>
                   </div>
                   </div>
                   <div className="relative h-6">
