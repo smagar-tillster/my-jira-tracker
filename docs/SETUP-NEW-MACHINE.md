@@ -32,7 +32,7 @@ It checks Node, git, gh, AWS CLI and Claude CLI (offers `brew install` for missi
 | Node.js 20 or newer (the dev machine runs 24) | backend and frontend | `node -v` |
 | Git and GitHub access to `smagar-tillster/my-jira-tracker` | get the code | `git --version` |
 | GitHub CLI (`gh`), signed in | PR list, releases, PR data | `gh auth status` |
-| AWS CLI with read access to bucket `bk-kiosk-deploy` | S3 Changes tab | `aws sts get-caller-identity` |
+| AWS CLI with read access to bucket `bk-kiosk-deploy` | S3 Sync on the Releases tab | `aws sts get-caller-identity` |
 | Claude Code CLI (`claude`), signed in | AI summaries and PR reviews | `claude --version`, then `/login` once |
 | A Jira API token for your own account | all Jira data | create at id.atlassian.com → Security → API tokens |
 | The kiosk repos cloned under `~/Documents/git/kiosk` | Repo updates, PR data, build tags | step 4 |
@@ -136,7 +136,7 @@ claude
 ```
 
 - `gh`: follow the prompts (GitHub.com, HTTPS, browser).
-- `aws`: the tracker only needs read access to `s3://bk-kiosk-deploy`. If your login is temporary, renew it before using the S3 Changes Refresh. The app shows "AWS login problem" when it has expired. Ask your SRE team for the SSO details (`aws configure sso`) if you have none.
+- `aws`: the tracker only needs read access to `s3://bk-kiosk-deploy`. If your login is temporary, renew it before using Refresh under S3 Sync. The app shows "S3 sync failed" when it has expired. Ask your SRE team for the SSO details (`aws configure sso`) if you have none.
 - `claude`: say yes to trusting the folder, then type `/login`.
 
 ## 7. Build and start
@@ -170,7 +170,7 @@ curl -s http://localhost:3050/api/health
 
 1. **Tasks / Me:** should load from Jira. If empty, check the filter IDs and token.
 2. **Release & PRs → Run latest report:** builds the release and PR data (reads Jira and GitHub; a few minutes). The app also runs it by itself every day at 8:00 AM Pacific while it is running.
-3. **Release & PRs → S3 Changes → Refresh:** first run copies the bucket to `~/Documents/git/data/bk-kiosk-deploy` (about 360 MB, several minutes) and stores a starting point. Changes appear from the second Refresh.
+3. **Release & PRs → Releases → S3 Sync → Refresh:** the first run copies the bucket to `~/Documents/git/data/bk-kiosk-deploy` (about 360 MB, several minutes).
 4. **Release & PRs → PRs → Repo updates → Fetch latest builds:** updates the repos' tags. Then "Write AI summary" if you want it.
 5. **Reports → Ticket trend:** press Refresh once to read Jira.
 
@@ -198,7 +198,7 @@ To restart by hand: `kill $(lsof -ti :3050)`, then start it again (a supervisor,
 |---|---|
 | Page loads but every list is empty or errors | Backend not running or wrong port: run `curl -s http://localhost:3050/api/health`. |
 | Jira errors / 401 | Wrong `JIRA_EMAIL` or `JIRA_API_TOKEN`; create a new token and update `backend/.env`, then restart. |
-| "AWS login problem" in S3 Changes | Credentials expired. Renew them, check `aws sts get-caller-identity`, press Refresh. |
+| "S3 sync failed" under S3 Sync | Credentials expired. Renew them, check `aws sts get-caller-identity`, press Refresh. |
 | "The Claude CLI login has expired" | Run `claude`, then `/login`. |
 | "disk I/O error" | The cache or an old `tracker.db` is on a synced folder (OneDrive). Move `DATA_DIR` to a local folder; only `STATE_DIR` may be synced. |
 | Repo updates shows no builds | Clone the repos (step 4) and press "Fetch latest builds". |

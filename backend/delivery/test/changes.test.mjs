@@ -1,4 +1,4 @@
-// Changes tab: repo builds from tags, S3 change categories and date filtering, and the refresh job's error handling.
+// Repo updates: builds from tags and the summary.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +11,6 @@ process.env.DATA_DIR = tmp; process.env.NGK_DATA_DIR = tmp; process.env.KIOSK_RE
 const { initDb, getDb } = await import('../../src/db/database.js');
 initDb();
 const repos = await import('../../src/services/changes/repos.js');
-const s3 = await import('../../src/services/tenants/s3.js');
 const svc = await import('../../src/services/changes/service.js');
 
 const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }, encoding: 'utf8' });
@@ -29,43 +28,6 @@ test('repo builds: one entry per tag in range with the commits since the previou
   assert.deepEqual(b.keys, ['NGK-1']); assert.deepEqual(b.tenants, ['BK-US']);
   assert.ok(!out.some((x) => x.tag === 'v1.1-JAVA25'));
   assert.equal((await repos.repoBuilds({ from: '2020-01-01', to: '2020-01-02' })).length, 0);
-});
-
-test('categories: deploy.json is software, folders map to menu, assets, content, promos, loyalty; kiosk-configuration is config', () => {
-  const c = (scope, env, p) => s3.categoryOf({ scope, env, path: p });
-  assert.equal(c('deploy', 'prod', 'BK-US/prod/deploy.json'), 'software');
-  assert.equal(c('deploy', 'uat', 'BK-US/uat/menu/NCR/menu.properties'), 'menu');
-  assert.equal(c('deploy', 'uat', 'BK-US/uat/media/layout/config.json'), 'assets');
-  assert.equal(c('deploy', 'uat', 'BK-US/uat/docs/translations/en-us.json'), 'content');
-  assert.equal(c('deploy', 'prod', 'BK-US/prod/promos/x.json'), 'promos');
-  assert.equal(c('config', 'prod', 'kiosk-configuration/tenant/BK-US/tenant-config/prod/config.json'), 'config');
-});
-
-test('S3 changes in a date range: uat and prod only, dated by when the file changed, filtered by env and tenant', () => {
-  const db = getDb(); db.prepare('DELETE FROM tenant_changes').run();
-  const ins = db.prepare('INSERT INTO tenant_changes (tenant, at, scope, env, kind, path, summary, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-  ins.run('BK-US', '2026-12-10T18:00:00Z', 'deploy', 'prod', 'changed', 'BK-US/prod/deploy.json', 'deploy.json: 1 module change', JSON.stringify({ lines: ['KIOSK: 1.0 → 1.1'] }));
-  ins.run('BK-US', '2026-12-10T18:00:00Z', 'config', 'dev', 'changed', 'kiosk-configuration/tenant/BK-US/tenant-config/dev/config.json', 'dev change', null);
-  ins.run('PLK-US', '2026-12-10T19:00:00Z', 'deploy', 'uat', 'changed', 'PLK-US/uat/menu/NCR/menu.properties', 'menu.properties changed', null);
-  ins.run('PLK-US', '2026-11-01T19:00:00Z', 'deploy', 'uat', 'changed', 'PLK-US/uat/docs/a.json', 'old', null);
-  const all = s3.changesBetween({ from: '2026-12-09', to: '2026-12-11' });
-  assert.equal(all.length, 2);                                                // dev and out-of-range rows left out
-  assert.deepEqual(all.map((r) => r.category).sort(), ['menu', 'software']);
-  assert.equal(s3.changesBetween({ from: '2026-12-09', to: '2026-12-11', envs: ['UAT'] }).length, 1);
-  assert.equal(s3.changesBetween({ from: '2026-12-09', to: '2026-12-11', tenants: ['BK-US'] })[0].detail.lines[0], 'KIOSK: 1.0 → 1.1');
-});
-
-test('refresh job: an expired AWS login is flagged as such', async () => {
-  svc.resetJob();
-  const s3stub = { startRefresh: () => {}, status: () => ({ state: 'error', error: 'An error occurred (ExpiredToken) when calling the ListObjectsV2 operation: The provided token has expired.' }) };
-  svc.startRefresh({ s3: s3stub });
-  for (let i = 0; i < 40 && svc.status().state === 'running'; i += 1) await new Promise((r) => setTimeout(r, 50));
-  const st = svc.status();
-  assert.equal(st.state, 'error'); assert.equal(st.authError, true); assert.match(st.error, /AWS login/);
-  svc.resetJob();
-  svc.startRefresh({ s3: { startRefresh: () => {}, status: () => ({ state: 'done', baseline: false, changes: 3 }) } });
-  for (let i = 0; i < 40 && svc.status().state === 'running'; i += 1) await new Promise((r) => setTimeout(r, 50));
-  assert.equal(svc.status().state, 'done'); assert.equal(svc.status().changes, 3);
 });
 
 test('repo summary: PR based; the answer is checked (unknown repos, PRs, tickets and tenants dropped), kept by hash, and not asked twice', async () => {

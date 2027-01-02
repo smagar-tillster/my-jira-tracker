@@ -167,7 +167,7 @@ export const normalizeDraft = (input) => {
 };
 
 // ---------------------------------------------------------------- storage
-export const listReviews = () => {
+export const listReviews = ({ includePruned = false } = {}) => {
   const out = [];
   let repos = [];
   try { repos = fs.readdirSync(REVIEWS_DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return out; }
@@ -175,7 +175,7 @@ export const listReviews = () => {
     for (const f of fs.readdirSync(path.join(REVIEWS_DIR, repo))) {
       if (!f.endsWith('.json')) continue;
       const r = readJson(path.join(REVIEWS_DIR, repo, f));
-      if (r?.schema === SCHEMA) out.push(r);
+      if (r?.schema === SCHEMA && (includePruned || !r.pruned)) out.push(r);
     }
   }
   return out.sort((a, b) => String(b.generatedAt).localeCompare(String(a.generatedAt)));
@@ -305,6 +305,24 @@ export const markSkipped = (repo, number, sha) => {
   r.status = 'skipped'; r.skippedAt = nowIso();
   save(r);
   return { ok: true, draft: r };
+};
+
+export const KEEP_POSTED_DAYS = 7;
+
+/**
+ * Skipped and outdated reviews are not kept, and posted ones only for KEEP_POSTED_DAYS. Each is cut down to a stub (which PR and
+ * commit, and its status) so the scheduled run does not draft the same commit again.
+ */
+export const pruneReviews = (now = Date.now()) => {
+  let pruned = 0;
+  for (const r of listReviews()) {
+    const done = r.status === 'skipped' || r.status === 'stale'
+      || (r.status === 'posted' && now - Date.parse(r.postedAt || r.generatedAt) > KEEP_POSTED_DAYS * 86400000);
+    if (!done) continue;
+    save({ schema: SCHEMA, pruned: true, repo: r.repo, number: r.number, headSha: r.headSha, status: r.status });
+    pruned++;
+  }
+  return pruned;
 };
 
 // ---------------------------------------------------------------- posting

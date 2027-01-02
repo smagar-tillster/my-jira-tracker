@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { PrReview, PrReviewComment, ReviewApiError, generateBusy, reviewsApi } from '../services/api';
 import { useCodeReview } from './delivery/useCodeReview';
+import { SingleSelect } from './delivery/shared';
 
-type Filter = 'queued' | 'todo' | 'posted' | 'closed' | 'all';
+type Filter = 'todo' | 'posted';
+type GroupBy = 'repo' | 'tenant';
 
 const rid = (r: PrReview) => `${r.repo}#${r.number}@${r.headSha.slice(0, 7)}`;
 const ago = (iso: string) => {
@@ -88,6 +90,9 @@ const PrReviews: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
+  const [groupBy, setGroupBy] = useState<GroupBy>('repo');
+  const [shut, setShut] = useState<Set<string>>(new Set());
+  const [askSkip, setAskSkip] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchLog, setBatchLog] = useState<{ id: string; ok: boolean; text: string }[] | null>(null);
 
@@ -111,19 +116,19 @@ const PrReviews: React.FC = () => {
   const { jobs: reviewJobs } = useCodeReview(() => { load(); });
   const inProgress = Object.values(reviewJobs).filter(generateBusy);
 
-  const counts = useMemo(() => ({
-    queued: inProgress.length,
-    todo: reviews.filter(r => r.status === 'draft').length,
-    posted: reviews.filter(r => r.status === 'posted').length,
-    closed: reviews.filter(r => r.status === 'skipped' || r.status === 'stale').length,
-  }), [reviews, inProgress.length]);
+  const todo = useMemo(() => reviews.filter(r => r.status === 'draft' || r.status === 'stale'), [reviews]);
+  const posted = useMemo(() => reviews.filter(r => r.status === 'posted'), [reviews]);
+  const outdated = useMemo(() => reviews.filter(isOutdated), [reviews]);
+  const shown = filter === 'todo' ? todo : posted;
 
-  const shown = useMemo(() => reviews.filter(r =>
-    filter === 'queued' ? false
-      : filter === 'all' ? true
-      : filter === 'todo' ? r.status === 'draft'
-      : filter === 'posted' ? r.status === 'posted'
-      : r.status === 'skipped' || r.status === 'stale'), [reviews, filter]);
+  // A PR that names two tenants is listed under both.
+  const groups = useMemo(() => {
+    const by = new Map<string, PrReview[]>();
+    shown.forEach(r => (groupBy === 'repo' ? [r.repo] : r.tenants?.length ? r.tenants : ['No tenant']).forEach(g => by.set(g, [...(by.get(g) || []), r])));
+    return [...by.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [shown, groupBy]);
+
+  const toggleGroup = (g: string) => setShut(prev => { const next = new Set(prev); if (!next.delete(g)) next.add(g); return next; });
 
   const selected = reviews.find(r => rid(r) === selectedId) || null;
 
@@ -165,6 +170,16 @@ const PrReviews: React.FC = () => {
   const skip = () => selected && run(async () => {
     replace(await reviewsApi.skip(selected));
     setNotice({ kind: 'ok', text: 'Skipped. It will not be posted.' });
+  });
+
+  // Confirmed on the page: the browser's own confirm box is not shown everywhere, and then the click did nothing.
+  const skipOutdated = () => run(async () => {
+    const { skipped } = await reviewsApi.skipOutdated();
+    setAskSkip(false);
+    setSelectedId(null);
+    await load();
+    window.dispatchEvent(new Event('reviews-changed'));
+    setNotice({ kind: 'ok', text: skipped.length ? `Skipped ${skipped.join(', ')}.` : 'Nothing was outdated any more.' });
   });
 
   const post = () => selected && run(async () => {
@@ -212,20 +227,30 @@ const PrReviews: React.FC = () => {
     <div className="h-full flex flex-col bg-gray-50">
       {/* Top bar */}
       <div className="flex items-center gap-3 px-4 py-2 bg-white border-b border-gray-200 text-sm flex-wrap">
-        {([
-          ['queued', `Queued (${counts.queued})`],
-          ['todo', `To review (${counts.todo})`],
-          ['posted', `Posted (${counts.posted})`],
-          ['closed', `Skipped / outdated (${counts.closed})`],
-          ['all', 'All'],
-        ] as [Filter, string][]).map(([f, label]) => (
-          <button key={f} onClick={() => setFilter(f)}
+        {([['todo', `To review (${todo.length})`], ['posted', `Posted, last 7 days (${posted.length})`]] as [Filter, string][]).map(([f, label]) => (
+          <button key={f} onClick={() => setFilter(f)} aria-pressed={filter === f}
             className={`px-3 py-1 rounded-full ${filter === f ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
             {label}
           </button>
         ))}
+        <SingleSelect label="Group by" options={['Repo', 'Tenant']} value={groupBy === 'repo' ? 'Repo' : 'Tenant'}
+          onChange={v => { setGroupBy(v === 'Repo' ? 'repo' : 'tenant'); setShut(new Set()); }} />
         <div className="ml-auto flex items-center gap-2">
           <button onClick={load} disabled={loading} className="px-3 py-1 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-50">↻ Refresh</button>
+          {askSkip && outdated.length > 0 ? (
+            <span className="flex items-center gap-2">
+              <button onClick={skipOutdated} disabled={busy} title={outdated.map(r => `${r.repo}#${r.number}`).join(', ')}
+                className="px-3 py-1 rounded bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50">
+                {busy ? 'Skipping…' : `Yes, skip ${outdated.length}`}
+              </button>
+              <button onClick={() => setAskSkip(false)} disabled={busy} className="px-3 py-1 rounded bg-gray-100 hover:bg-gray-200 text-gray-700">Cancel</button>
+            </span>
+          ) : (
+            <button onClick={() => { setAskSkip(true); setNotice(null); }} disabled={busy || outdated.length === 0}
+              className="px-3 py-1 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-40 disabled:cursor-not-allowed">
+              Skip outdated ({outdated.length})
+            </button>
+          )}
           <button
             onClick={() => { setBatchLog(null); setBatchOpen(true); }}
             disabled={batchItems.length === 0}
@@ -235,12 +260,15 @@ const PrReviews: React.FC = () => {
         </div>
       </div>
 
+      {notice && !selected && (
+        <div className={`mx-3 mt-3 px-3 py-2 text-sm rounded border ${notice.kind === 'ok' ? 'bg-green-50 text-green-800 border-green-200' : 'bg-red-50 text-red-700 border-red-200'}`}>{notice.text}</div>
+      )}
       {error && <div className="m-3 px-3 py-2 text-sm bg-red-50 text-red-700 border border-red-200 rounded">❌ {error}</div>}
 
       <div className="flex-1 flex min-h-0">
         {/* List */}
         <div className="w-96 max-w-[40%] border-r border-gray-200 overflow-y-auto bg-white">
-          {(filter === 'queued' || filter === 'all') && inProgress.map(j => (
+          {filter === 'todo' && inProgress.map(j => (
             <div key={j.id} className="px-4 py-3 border-b border-gray-100 bg-amber-50/60">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-blue-700">{j.id}</span>
@@ -251,14 +279,20 @@ const PrReviews: React.FC = () => {
             </div>
           ))}
           {loading && reviews.length === 0 && <p className="p-4 text-sm text-gray-400">Loading…</p>}
-          {!loading && shown.length === 0 && !(inProgress.length > 0 && (filter === 'queued' || filter === 'all')) && (
+          {!loading && shown.length === 0 && !(filter === 'todo' && inProgress.length > 0) && (
             <div className="p-6 text-center text-sm text-gray-400">
               <div className="text-3xl mb-2">📝</div>
-              {filter === 'queued' ? 'Nothing is queued.' : filter === 'todo' ? 'No drafts waiting.' : 'Nothing here yet.'}
-              {(filter === 'queued' || filter === 'todo') && <div className="mt-1">Start one from Open PRs: Initiate Code Review on a PR.</div>}
+              {filter === 'todo' ? 'No drafts waiting.' : 'Nothing posted in the last 7 days.'}
+              {filter === 'todo' && <div className="mt-1">Start one from Open PRs: Initiate Code Review on a PR.</div>}
             </div>
           )}
-          {shown.map(r => (
+          {groups.map(([g, list]) => (
+            <div key={g}>
+              <button onClick={() => toggleGroup(g)} aria-expanded={!shut.has(g)}
+                className="w-full text-left px-4 py-1.5 text-sm font-semibold text-gray-700 bg-gray-50 border-b border-gray-200 hover:bg-gray-100">
+                {shut.has(g) ? '▸' : '▾'} {g} <span className="font-normal text-gray-400">{list.length}</span>
+              </button>
+              {!shut.has(g) && list.map(r => (
             <button key={rid(r)} onClick={() => select(r)}
               className={`w-full text-left px-4 py-3 border-b border-gray-100 hover:bg-blue-50 ${rid(r) === selectedId ? 'bg-blue-50' : ''}`}>
               <div className="flex items-center gap-2 mb-1">
@@ -275,6 +309,8 @@ const PrReviews: React.FC = () => {
               </div>
               <div className="text-sm text-gray-800 line-clamp-2">{r.title}</div>
             </button>
+              ))}
+            </div>
           ))}
         </div>
 

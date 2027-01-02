@@ -299,17 +299,29 @@ export interface DeliveryMeta {
 }
 export interface RefreshJob { state: 'idle' | 'running' | 'done' | 'failed'; kind?: 'full' | 'prs' | 'releases' | null; startedAt: string | null; finishedAt: string | null; log: string[] }
 
-const csv = (a?: string[]) => (a && a.length ? a.join(',') : undefined);
+
+export interface ReleaseEntry {
+  date: string; tenant: string; what: string; envs: string[]; released: boolean; offTrack: number; more: number; versionMissing: boolean; s3Unchecked: boolean;
+  groups: Record<'Software' | 'Menu' | 'Content' | 'Configs', { name: string; version?: string; source?: string }[]>;
+  releaseTickets: { key: string; status: string }[];
+  items: { key: string; summary: string; offTrack: string }[];
+  s3Missing: { env: string; name: string; want?: string; have?: string; last?: string; ticket: string }[];
+}
+export interface S3SyncState { state: string; done: number; total: number; finishedAt: string | null; mirrorExists: boolean; error: string | null }
+
+export interface RepoUpdate {
+  id: string; date: string; repo: string; number: number; url: string; status: 'Merged' | 'Open' | 'Draft'; title: string; tickets: string[]; tenants: string[];
+  build?: { tag: string; date: string; sha: string } | 'pending' | 'unknown';
+  /** The full PR record, when the last report runs kept one: opens the analysis and code review actions. */
+  full: DeliveryPr | null;
+}
 
 export const deliveryApi = {
   meta: async (): Promise<DeliveryMeta> => (await apiClient.get('/delivery/meta')).data.data,
-  released: async (f: { from?: string; to?: string; tenants?: string[]; envs?: string[] }): Promise<{ from: string; to: string; lastReleasedDay: string | null; rows: DeliveryRelease[] }> =>
-    (await apiClient.get('/delivery/released', { params: { from: f.from || undefined, to: f.to || undefined, tenant: csv(f.tenants), env: csv(f.envs) } })).data.data,
-  toRelease: async (f: { tenants?: string[]; envs?: string[] }): Promise<{ day: string; rows: DeliveryRelease[] }> =>
-    (await apiClient.get('/delivery/to-release', { params: { tenant: csv(f.tenants), env: csv(f.envs) } })).data.data,
-  prs: async (f: { from?: string; to?: string }): Promise<{ from: string; to: string; rows: DeliveryPr[] }> =>
-    (await apiClient.get('/delivery/prs', { params: { from: f.from || undefined, to: f.to || undefined } })).data.data,
-  openPrs: async (): Promise<{ rows: DeliveryPr[] }> => (await apiClient.get('/delivery/open-prs')).data.data,
+  repoUpdates: async (): Promise<{ today: string; fetchedAt: string; rows: RepoUpdate[] }> => (await apiClient.get('/delivery/repo-updates')).data.data,
+  releaseReport: async (): Promise<{ today: string; updated: string; rows: ReleaseEntry[] }> => (await apiClient.get('/delivery/release-report')).data.data,
+  s3SyncStatus: async (): Promise<S3SyncState> => (await apiClient.get('/delivery/s3-sync')).data.data,
+  s3Sync: async (): Promise<S3SyncState> => (await apiClient.post('/delivery/s3-sync', {})).data.data,
   analyzePr: async (repo: string, number: number): Promise<AnalyzeJob> => (await apiClient.post(`/delivery/prs/${repo}/${number}/analyze`)).data.data,
   analyzeStatus: async (): Promise<Record<string, AnalyzeJob>> => (await apiClient.get('/delivery/prs/analyze/status')).data.data,
   refresh: async (): Promise<RefreshJob> => (await apiClient.post('/delivery/refresh')).data.data,
@@ -343,6 +355,8 @@ export interface PrReviewComment {
   include: boolean; edited?: boolean; diffContext?: DiffContextLine[];
 }
 export interface PrReview {
+  /** Tenants named in the PR title. */
+  tenants?: string[];
   repo: string; slug: string; number: number; headSha: string; baseRef: string; title: string; url: string; author: string;
   generatedAt: string; model: string; status: PrReviewStatus; event: 'COMMENT'; marker: string; body: string;
   inline: PrReviewComment[];
@@ -398,6 +412,9 @@ export const reviewsApi = {
   },
   list: async (): Promise<PrReview[]> => (await apiClient.get('/reviews')).data.data,
   summary: async (): Promise<Record<PrReviewStatus, number>> => (await apiClient.get('/reviews/summary')).data.data,
+  skipOutdated: async (): Promise<{ skipped: string[] }> => {
+    try { return (await apiClient.post('/reviews/skip-outdated', {})).data.data; } catch (e) { return reviewErr(e); }
+  },
   /** Edits the overview text and/or, per line comment (matched by position), its text and whether it is included. */
   edit: async (r: PrReview, patch: { body?: string; inline?: { body?: string; include?: boolean }[] }): Promise<PrReview> => {
     try { return (await apiClient.put(rvPath(r), patch)).data.data; } catch (e) { return reviewErr(e); }
@@ -645,8 +662,4 @@ export const changesApi = {
     try { return (await apiClient.post('/changes/repos/summary', { from, to, force }, { timeout: 300000 })).data.data; }
     catch (e) { throw new Error(apiMessage(e, 'Could not write the summary')); }
   },
-  report: async (f: { from?: string; to?: string; tenants?: string[]; envs?: string[] }): Promise<ChangesReport> =>
-    (await apiClient.get('/changes', { params: { from: f.from || undefined, to: f.to || undefined, tenant: csv(f.tenants), env: csv(f.envs) } })).data.data,
-  status: async (): Promise<ChangesStatus> => (await apiClient.get('/changes/status')).data.data,
-  refresh: async (): Promise<ChangesStatus> => (await apiClient.post('/changes/refresh', {})).data.data,
 };
